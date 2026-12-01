@@ -269,7 +269,7 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
                     showDesktopNotification("❌ Cha Mẹ CHƯA ĐỒNG Ý", `Yêu cầu "${req.target_detail}" chưa được chấp thuận.`);
                 }
                 showToast(`Cha Mẹ ${statusTxt} yêu cầu: ${req.target_detail}`, isApproved ? "emerald" : "rose");
-                if (isApproved && req.request_type && req.request_type.includes("TIME")) {
+                if (isApproved && req.request_type === "TIME_EXTENSION") {
                     alert15Shown = false;
                     alert5Shown = false;
                     const alert15 = document.getElementById("graceful-alert-15m");
@@ -341,6 +341,7 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
 
         // --- SUB-TABS TRONG FORM XIN PHÉP ---
         let webRequestKind = null;
+        let appExtensionTarget = null;
 
         function openBrowserRequest() {
             const url = new URL(location.href);
@@ -444,7 +445,8 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
             }
 
             const payload = {
-                request_type: webRequestKind === "expired" ? "WEB_TIME_EXTENSION" : `PERMISSION_${targetType}`,
+                request_type: targetType === "APP" && target === appExtensionTarget ? "APP_TIME_EXTENSION"
+                    : targetType === "WEBSITE" && webRequestKind === "expired" ? "WEB_TIME_EXTENSION" : `PERMISSION_${targetType}`,
                 target_detail: target,
                 category: category,
                 requested_minutes: minutes,
@@ -461,6 +463,7 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
                     showToast(`Đã gửi yêu cầu xin mở "${target}" tới Cha Mẹ! 📨`, "emerald");
                     document.getElementById("unlock-target").value = "";
                     webRequestKind = null;
+                    appExtensionTarget = null;
                     document.getElementById("unlock-submit-label").textContent = "Gửi yêu cầu xin mở trang";
                     document.getElementById("unlock-reason").value = "";
                     fetchChildRequests();
@@ -521,7 +524,7 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
                                     </button>
                                 ` : `
                                     <button data-target="${escapeHtml(r.target_value)}" onclick="startApprovedAppSession(this.dataset.target)" class="inline-flex items-center gap-1 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold shadow-xs transition">
-                                        Kiểm tra quyền mở
+                                        ${r.is_expired ? "Xin thêm giờ" : "Kiểm tra quyền mở"}
                                     </button>
                                 `}
                             </div>
@@ -607,6 +610,15 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
                 });
                 if (!response.ok) throw new Error("Không thể kiểm tra quyền truy cập.");
                 const result = await response.json();
+                if (result.is_expired && result.time_limit_minutes) {
+                    appExtensionTarget = target;
+                    document.getElementById("unlock-type").value = "APP";
+                    document.getElementById("unlock-target").value = target;
+                    switchChildTab("request");
+                    switchFormTab("unlock");
+                    document.getElementById("unlock-submit-label").textContent = "Xin thêm giờ cho ứng dụng";
+                    document.getElementById("unlock-reason").focus();
+                }
                 if (!result.allowed) throw new Error(result.reason);
                 showToast(`Bạn có thể mở ${target} trên máy. Agent sẽ ghi nhận khi bạn sử dụng ứng dụng.`, "blue");
             } catch (error) {

@@ -149,13 +149,18 @@ async function refreshPolicy(tracking) {
 }
 
 async function sendPendingUsage(tracking) {
+    tracking.inflight ??= {};
     for (const [host, ms] of Object.entries(tracking.pending)) {
-        const duration_seconds = Math.min(120, Math.floor(ms / 1000));
-        if (!duration_seconds) continue;
+        const seconds = Math.min(120, Math.floor(ms / 1000));
+        if (!seconds) continue;
+        const batch = tracking.inflight[host] ??= {
+            event_id: crypto.randomUUID(), duration_seconds: seconds,
+        };
         try {
+            await chrome.storage.session.set({ tracking });
             const response = await backendRequest(tracking, "/web-tracking/usage", {
                 method: "POST", headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ host, duration_seconds })
+                body: JSON.stringify({ host, ...batch })
             });
             if (response.status === 401) {
                 await chrome.storage.session.remove("tracking");
@@ -163,8 +168,14 @@ async function sendPendingUsage(tracking) {
             }
             if (response.ok) {
                 const result = await response.json();
-                tracking.pending[host] = ms - duration_seconds * 1000;
+                delete tracking.inflight[host];
+                tracking.pending[host] = ms - batch.duration_seconds * 1000;
                 if (tracking.pending[host] === 0) delete tracking.pending[host];
+                if (result.replayed) {
+                    await chrome.storage.session.set({ tracking });
+                    await refreshPolicy(tracking);
+                    continue;
+                }
                 if (result.remaining_seconds === 0 || result.daily_remaining === 0) {
                     delete tracking.pending[host];
                     if (result.remaining_seconds === 0) {
@@ -176,6 +187,7 @@ async function sendPendingUsage(tracking) {
                         tracking.policy.restriction = "daily";
                         tracking.policy.daily_used_seconds = result.daily_used_seconds;
                     }
+                    await chrome.storage.session.set({ tracking });
                     await installPolicy(tracking.policy, tracking.origin);
                     await refreshPolicy(tracking);
                 } else {
@@ -186,7 +198,9 @@ async function sendPendingUsage(tracking) {
                     if (Number.isFinite(result.daily_remaining)) tracking.policy.daily_remaining = result.daily_remaining;
                 }
             } else if (response.status === 403 || response.status === 422) {
+                delete tracking.inflight[host];
                 delete tracking.pending[host];
+                await chrome.storage.session.set({ tracking });
                 await refreshPolicy(tracking);
             }
         } catch {

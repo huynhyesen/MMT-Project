@@ -75,6 +75,16 @@ class AppWebRule(Base):
     time_limit_minutes = Column(Integer, default=60) # Giới hạn thời gian (phút), 0 = không giới hạn
     used_minutes = Column(Integer, default=0) # Thời gian đã dùng (phút)
 
+class UsageReceipt(Base):
+    __tablename__ = "usage_receipts"
+
+    device_id = Column(String, ForeignKey("devices.id"), primary_key=True)
+    source = Column(String(10), primary_key=True)
+    event_id = Column(String(36), primary_key=True)
+    response = Column(Text, nullable=False)
+    created_at = Column(DateTime, server_default=func.now(), nullable=False)
+
+
 class MinimalTelemetryLog(Base):
     __tablename__ = "minimal_telemetry_logs"
     device_id = Column(String, ForeignKey("devices.id"), index=True)

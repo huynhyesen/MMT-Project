@@ -623,3 +623,47 @@ def test_approvals_expire_at_household_midnight_and_app_aliases_share_usage(pare
         assert agent.post("/check-permission/", json=web).json()["requires_permission"]
         assert agent.post("/check-permission/", json=app).json()["allowed"]
         assert parent.delete(f"/children/{profile['id']}").status_code == 200
+
+
+def test_app_extension_and_usage_retries_count_once(parent_credentials):
+    from uuid import uuid4
+
+    with (
+        TestClient(main.app, headers=basic(parent_credentials)) as parent,
+        TestClient(main.app) as agent,
+        TestClient(main.app) as child,
+    ):
+        assert parent.post("/curfew/", json={"bedtime": "00:00", "wakeup_time": "00:00"}).status_code == 200
+        profile, credential = enroll(parent, agent, "Retry test", "mmt-retry-fixture")
+        device_id, secret = credential.split(".")
+        assert child.post("/children/login", headers={
+            "Authorization": f"Bearer {device_id}.{security.dashboard_key(secret)}",
+        }, json={"child_id": profile["id"], "pin": "2580"}).status_code == 200
+        web_token = child.get("/web-tracking/session").json()["token"]
+        headers = {"Authorization": f"Bearer {web_token}"}
+
+        assert parent.post("/rules/", json={
+            "rule_type": "APP", "target_value": "notepad.exe", "action": "ALLOW", "time_limit_minutes": 30,
+        }).status_code == 201
+        sample = {"app_name": "notepad.exe", "duration_seconds": 1800, "event_id": str(uuid4())}
+        for _ in range(2):
+            assert agent.post("/telemetry/", json=sample).status_code == 201
+
+        for request_type, expected_limit in [("PERMISSION_APP", 45), ("APP_TIME_EXTENSION", 60)]:
+            pending = child.post("/requests/", json={
+                "request_type": request_type, "target_detail": "notepad.exe", "requested_minutes": 15,
+            })
+            assert pending.status_code == 201
+            assert parent.patch(f"/requests/{pending.json()['id']}", json={"status": "APPROVED"}).status_code == 200
+            result = child.post("/check-permission/", json={"target": "notepad.exe", "rule_type": "APP"}).json()
+            assert result["allowed"]
+            assert result["used_seconds"] == 1800
+            assert result["time_limit_minutes"] == expected_limit
+
+        batch = {"host": "unrestricted-retry.example", "duration_seconds": 17, "event_id": str(uuid4())}
+        first = child.post("/web-tracking/usage", headers=headers, json=batch)
+        retry = child.post("/web-tracking/usage", headers=headers, json=batch)
+        assert first.status_code == retry.status_code == 201
+        assert retry.json() == {**first.json(), "replayed": True}
+        assert child.get("/usage-stats/").json()["total_seconds"] == 1817
+        assert parent.delete(f"/children/{profile['id']}").status_code == 200

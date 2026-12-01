@@ -1,3 +1,4 @@
+const { randomUUID } = require("node:crypto");
 const assert = require("node:assert/strict");
 const { readFileSync } = require("node:fs");
 const path = require("node:path");
@@ -11,7 +12,7 @@ const origin = "http://127.0.0.1:8008";
 const extensionOrigin = "chrome-extension://fixture/";
 const token = "ab123456-cd12-34ef-5678-abcdefabcdef.1680000000." + "a".repeat(64);
 
-function fakeBrowser(policy) {
+function fakeBrowser(policy, { loseFirstResponse = false } = {}) {
     const handlers = {};
     const writes = [];
     const storage = {};
@@ -51,7 +52,7 @@ function fakeBrowser(policy) {
         },
     };
     const context = vm.createContext({
-        chrome, URL, AbortSignal, console, Date: { now: () => now },
+        chrome, URL, AbortSignal, console, crypto: { randomUUID }, Date: { now: () => now },
         fetch: async (url, options) => {
             if (url === extensionOrigin + "adult-rules.json") return { json: async () => adultRules };
             assert.equal(options.headers.Authorization, "Bearer " + token);
@@ -69,6 +70,7 @@ function fakeBrowser(policy) {
             }
             assert.equal(url, origin + "/web-tracking/usage");
             reports.push(payload);
+            if (loseFirstResponse && reports.length === 1) throw new Error("Response lost");
             if (policy.remaining?.[payload.host] != null) {
                 const left = Math.max(0, policy.remaining[payload.host] - payload.duration_seconds);
                 policy.remaining[payload.host] = left;
@@ -145,13 +147,13 @@ test("the worker records ordinary websites and redirects the active tab when its
     browser.navigate("https://www.lesson.example/watch?private=test", true);
     browser.handlers.activated();
     await browser.settle();
-    assert.deepEqual(browser.reports[0], { host: "ordinary.example", duration_seconds: 6 });
+    assert.deepEqual(browser.reports[0], { host: "ordinary.example", duration_seconds: 6, event_id: browser.reports[0].event_id });
 
     browser.setActivity("idle");
     browser.advance(4000);
     browser.handlers.message({ type: "pulse" }, { tab: { active: true } });
     await browser.settle();
-    assert.deepEqual(browser.reports[1], { host: "lesson.example", duration_seconds: 4 });
+    assert.deepEqual(browser.reports[1], { host: "lesson.example", duration_seconds: 4, event_id: browser.reports[1].event_id });
     assert.deepEqual(browser.writes, [extensionOrigin + "blocked.html?kind=expired&host=lesson.example"]);
 });
 
@@ -167,7 +169,7 @@ test("only the foreground tab is counted across connection renewals, blur and lo
     browser.setFocus(false);
     browser.handlers.focus(-1);
     await browser.settle();
-    assert.deepEqual(browser.reports, [{ host: "ordinary.example", duration_seconds: 5 }]);
+    assert.deepEqual(browser.reports, [{ host: "ordinary.example", duration_seconds: 5, event_id: browser.reports[0].event_id }]);
 
     browser.advance(15000);
     browser.setFocus(true);
@@ -243,4 +245,27 @@ test("each new YouTube video is checked after navigation in the same tab", async
     assert.deepEqual(sent.filter(message => message.type !== "pulse"), [
         { type: "suspected-adult-content" }, { type: "suspected-adult-content" },
     ]);
+});
+
+
+
+test("a web retry reuses the same event ID and duration even when more time accrues", async () => {
+    const browser = fakeBrowser({ targets: [], track_unrestricted: true }, { loseFirstResponse: true });
+    await browser.connect();
+    browser.navigate("https://new.example/");
+    browser.handlers.activated();
+    await browser.settle();
+    browser.advance(17000);
+    browser.handlers.alarm({ name: "mmt-web-usage" });
+    await browser.settle();
+    browser.advance(4000);
+    browser.handlers.alarm({ name: "mmt-web-usage" });
+    await browser.settle();
+    assert.equal(browser.reports[0].duration_seconds, 17);
+    assert.match(browser.reports[0].event_id, /^[0-9a-f-]{36}$/);
+    assert.deepEqual(browser.reports[1], browser.reports[0]);
+    browser.handlers.alarm({ name: "mmt-web-usage" });
+    await browser.settle();
+    assert.equal(browser.reports[2].duration_seconds, 4);
+    assert.notEqual(browser.reports[2].event_id, browser.reports[0].event_id);
 });

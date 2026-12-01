@@ -9,6 +9,7 @@ import signal
 import urllib.request
 
 # Nạp các module thành phần cốt lõi của Agent
+from usage_queue import UsageQueue
 from monitor import (
     elapsed_foreground_seconds, get_active_app_metadata, get_foreground_app, tracked_app,
 )
@@ -129,6 +130,7 @@ URI = get_ws_url(BACKEND_HTTP)
 DEFAULT_BLOCKED_KEYWORDS = {"discord", "youtube", "facebook", "tiktok", "roblox"}
 BLOCKED_APPS = set()
 APP_QUOTAS = {}
+pending_usage = UsageQueue()
 hosts_synced = False
 last_policy_sync = float("-inf")
 BLOCKED_DOMAINS = DEFAULT_BLOCKED_HOSTS | ADULT_BLOCK_DOMAINS
@@ -140,6 +142,7 @@ def sync_allowed_rules():
     """Apply the latest complete rule set and keep the current policy if the server is offline."""
     global ALLOWED_TARGETS, BLOCKED_DOMAINS, BLOCKED_APPS, APP_QUOTAS, hosts_synced, last_policy_sync
     last_policy_sync = time.monotonic()
+    pending_usage.flush(send_telemetry)
     try:
         req = urllib.request.Request(f"{BACKEND_HTTP}/rules/", headers=device_headers(DEVICE_CONFIG))
         with urllib.request.urlopen(req, timeout=2) as response:
@@ -164,7 +167,10 @@ def sync_allowed_rules():
                 allowed_targets.add(target)
                 limit = rule.get("time_limit_minutes", 0) or 0
                 if limit:
-                    quotas[target] = (rule.get("used_seconds", 0), limit * 60)
+                    used = rule.get("used_seconds", 0)
+                    if pending_usage and target in APP_QUOTAS:
+                        used = max(used, APP_QUOTAS[target][0])
+                    quotas[target] = (used, limit * 60)
             elif rule["action"] == "BLOCK":
                 blocked_apps.add(target)
 
@@ -179,22 +185,20 @@ def sync_allowed_rules():
     return True
 
 
-def send_telemetry(app_name: str, duration_sec: int = 10):
-    """Gửi dữ liệu thời lượng hoạt động của ứng dụng về Backend."""
+def send_telemetry(sample):
+    request = urllib.request.Request(
+        f"{BACKEND_HTTP}/telemetry/",
+        data=json.dumps(sample).encode("utf-8"),
+        headers={"Content-Type": "application/json", **device_headers(DEVICE_CONFIG)},
+        method="POST",
+    )
     try:
-        payload = json.dumps({
-            "app_name": app_name,
-            "duration_seconds": duration_sec
-        }).encode("utf-8")
-        req = urllib.request.Request(
-            f"{BACKEND_HTTP}/telemetry/", 
-            data=payload, 
-            headers={"Content-Type": "application/json", **device_headers(DEVICE_CONFIG)},
-            method="POST"
-        )
-        urllib.request.urlopen(req, timeout=1)
-    except Exception:
-        pass
+        with urllib.request.urlopen(request, timeout=1):
+            return True
+    except urllib.error.HTTPError as error:
+        return error.code in {400, 422}
+    except OSError:
+        return False
 
 async def monitor_apps_task():
     """Áp dụng quy tắc ứng dụng và ghi thời gian sử dụng ở tiền cảnh."""
@@ -210,10 +214,12 @@ async def monitor_apps_task():
         seconds = elapsed_foreground_seconds(previous_app, foreground_app, now - previous_sample, poll_interval)
         previous_app, previous_sample = foreground_app, now
         if seconds:
-            send_telemetry(foreground_app, duration_sec=seconds)
+            pending_usage.add(foreground_app, seconds)
             for target, (used, limit) in APP_QUOTAS.items():
                 if matches_app_rule(foreground_app, target):
                     APP_QUOTAS[target] = (used + seconds, limit)
+
+        pending_usage.flush(send_telemetry)
 
         for app in get_active_app_metadata():
             app_name = app.get("app_name", "")
@@ -291,7 +297,7 @@ async def listen_to_server(curfew_changed):
                             req_type = req_info.get("request_type", "")
                             
                             if req_status == "APPROVED":
-                                if "TIME" in req_type:
+                                if req_type == "TIME_EXTENSION":
                                     limit_m = req_info.get("time_limit_minutes", 30)
                                     print(f"⏳ [AGENT] Phụ huynh đã duyệt cộng thêm {limit_m} phút sử dụng máy tính cho con!")
                                     time_limit_locked = False
@@ -307,6 +313,8 @@ async def listen_to_server(curfew_changed):
                                 time_limit_locked = False
                                 if not bedtime_locked:
                                     hide_kiosk_lock()
+                            if msg_type in {"USAGE_RESET", "FULL_RESET"}:
+                                pending_usage.clear()
                             sync_allowed_rules()
 
                     except Exception:

@@ -1,6 +1,7 @@
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from typing import Annotated, Literal, Optional, List
 from datetime import datetime
+from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
@@ -10,6 +11,8 @@ class TelemetryCreate(BaseModel):
     app_name: str
     domain: Optional[str] = None
     duration_seconds: int = Field(ge=0)
+    event_id: UUID | None = None
+    age_seconds: int = Field(default=0, ge=0, le=604800)
 
 class WebHost(BaseModel):
     host: str = Field(min_length=1, max_length=253)
@@ -17,6 +20,7 @@ class WebHost(BaseModel):
 
 class WebUsageCreate(WebHost):
     duration_seconds: int = Field(ge=1, le=120)
+    event_id: UUID | None = None
 
 
 class CheckPermissionRequest(BaseModel):

@@ -119,3 +119,20 @@ def test_application_quota_blocks_only_the_matching_app_at_the_limit():
     assert app_restriction("PowerPoint.exe", {"word"}, set(), set(), {"word": (60, 60)}) is None
     assert app_restriction("WinWord.exe", {"word", "winword"}, set(), set(), {"word": (60, 60)}) is None
     assert app_restriction("WinWord.exe", {"word"}, {"word"}, set(), {"word": (60, 60)})[0] == "BLOCKED_APP"
+
+
+def test_offline_app_samples_retry_in_order_with_original_ids():
+    from agent.usage_queue import UsageQueue
+
+    now = 0
+    queue = UsageQueue(clock=lambda: now)
+    queue.add("notepad.exe", 5)
+    attempts = []
+    queue.flush(lambda sample: attempts.append(sample) or False)
+    now = 10
+    queue.add("notepad.exe", 5)
+    queue.flush(lambda sample: attempts.append(sample) or True)
+    assert not queue
+    first, retry, later = attempts
+    assert retry == {**first, "age_seconds": 10}
+    assert later["event_id"] != first["event_id"]

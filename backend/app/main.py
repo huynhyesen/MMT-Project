@@ -194,6 +194,7 @@ def perform_daily_reset(db: Session, today_str: Optional[str] = None, *, automat
     clear_usage(db, cutoff if automatic else None)
     if automatic:
         db.query(models.DailyApproval).filter(models.DailyApproval.day < today_str).delete()
+        db.query(models.UsageReceipt).filter(models.UsageReceipt.created_at < cutoff - timedelta(days=7)).delete()
     pending = db.query(models.ChildRequest).filter(models.ChildRequest.status == "PENDING")
     if automatic:
         pending = pending.filter(models.ChildRequest.created_at < cutoff)
@@ -729,9 +730,32 @@ def web_tracking_policy(request: Request, db: Session = Depends(database.get_db)
     )
 
 
+def reserve_usage_receipt(db, device, source, event_id):
+    if not device or event_id is None:
+        return None, None
+    key = (device.id, source, str(event_id))
+    statement = sqlite_insert(models.UsageReceipt).values(
+        device_id=key[0], source=key[1], event_id=key[2], response="",
+    ).on_conflict_do_nothing()
+    # Reserve the ID before reading usage so a retry cannot record a second sample.
+    reserved = db.execute(statement).rowcount == 1
+    receipt = db.get(models.UsageReceipt, key)
+    return (receipt, None) if reserved else (None, json.loads(receipt.response))
+
+
+def commit_usage(db, receipt, result):
+    if receipt:
+        receipt.response = json.dumps(result)
+    db.commit()
+    return result
+
+
 @app.post("/web-tracking/usage", status_code=201)
 def record_web_usage(data: schemas.WebUsageCreate, request: Request, db: Session = Depends(database.get_db)):
     device = client_device(request)
+    receipt, replay = reserve_usage_receipt(db, device, "WEB", data.event_id)
+    if replay is not None:
+        return {**replay, "replayed": True}
     host = normalize_host(data.host)
     rule = web_rule_for_host(host, effective_web_rules(db, device))
     if not host or is_adult_host(host) or (rule and rule.action != "ALLOW"):
@@ -746,15 +770,14 @@ def record_web_usage(data: schemas.WebUsageCreate, request: Request, db: Session
         db.add(models.MinimalTelemetryLog(
             device_id=device.id, app_name=host, domain=host, duration_seconds=counted_seconds
         ))
-        db.commit()
-    return {
+    return commit_usage(db, receipt, {
         "status": "success",
         "recorded_seconds": counted_seconds,
         "used_seconds": usage.get(host, 0) + counted_seconds,
         "daily_used_seconds": sum(usage.values()) + counted_seconds,
         "remaining_seconds": remaining - counted_seconds if remaining is not None else None,
         "daily_remaining": daily_remaining - counted_seconds,
-    }
+    })
 
 
 @app.post("/web-tracking/alert")
@@ -824,7 +847,12 @@ def receive_telemetry(data: schemas.TelemetryCreate, request: Request, db: Sessi
         return {"status": "ignored", "message": "Tiến trình hệ thống bị bỏ qua."}
         
     device = client_device(request)
+    receipt, replay = reserve_usage_receipt(db, device, "APP", data.event_id)
+    if replay is not None:
+        return replay
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
     db_log = models.MinimalTelemetryLog(
+        timestamp=now - timedelta(seconds=data.age_seconds if data.event_id else 0),
         device_id=device.id if device else None,
         app_name=clean_target,
         domain=data.domain,
@@ -842,9 +870,7 @@ def receive_telemetry(data: schemas.TelemetryCreate, request: Request, db: Sessi
         matched_rule = db.query(models.AppWebRule).filter_by(target_value=clean_target).first()
         if matched_rule:
             matched_rule.used_minutes = target_total_sec // 60
-    db.commit()
-
-    return {"status": "success", "message": "Telemetry logged safely.", "target": clean_target}
+    return commit_usage(db, receipt, {"status": "success", "message": "Telemetry logged safely.", "target": clean_target})
 
 # ==========================================
 # 3.1. KIỂM TRA QUYỀN TRUY CẬP VÀ PHÂN LOẠI
@@ -1080,11 +1106,18 @@ async def update_child_request(
                 minutes += max(rule.time_limit_minutes, (used_seconds + 59) // 60)
             elif rule and rule.action == "ASK" and rule.time_limit_minutes:
                 minutes = min(minutes, rule.time_limit_minutes)
-        elif kind in {"PERMISSION_APP", "UNLOCK_APP"} and clean_target:
+        elif kind in {"PERMISSION_APP", "UNLOCK_APP", "APP_TIME_EXTENSION"} and clean_target:
             grant_type, target, minutes = "APP", process_key(clean_target), limit_mins
             rule = app_rule_for_name(clean_target, effective_rules(db, device, "APP"))
             if rule and rule.action == "BLOCK":
                 raise HTTPException(409, "Hãy gỡ quy tắc chặn trước khi cấp quyền cho ứng dụng này.")
+            base = rule.time_limit_minutes if rule and rule.action == "ALLOW" else None
+            used_seconds = app_rule_usage(rule.target_value, web_usage_seconds(db, device)) if base else 0
+            if kind == "APP_TIME_EXTENSION" and not base:
+                raise HTTPException(409, "Ứng dụng này không có hạn mức để gia hạn.")
+            if base and (kind == "APP_TIME_EXTENSION" or used_seconds >= base * 60):
+                minutes += max(base, (used_seconds + 59) // 60)
+                target = process_key(rule.target_value)
         else:
             raise HTTPException(422, "Loại yêu cầu hoặc mục xin phép không hợp lệ.")
 
@@ -1601,7 +1634,7 @@ async def delete_child(child_id: int, db: Session = Depends(database.get_db)):
     device = db.query(models.Device).filter_by(child_profile_id=child_id).first()
     hwid = device.device_hwid if device else None
     if device:
-        for model in (models.TimeLimit, models.AppWebRule, models.MinimalTelemetryLog, models.ChildRequest, models.DailyApproval):
+        for model in (models.TimeLimit, models.AppWebRule, models.MinimalTelemetryLog, models.ChildRequest, models.DailyApproval, models.UsageReceipt):
             db.query(model).filter_by(device_id=device.id).delete()
         db.delete(device)
     db.delete(profile)
