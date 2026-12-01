@@ -616,12 +616,26 @@ def test_approvals_expire_at_household_midnight_and_app_aliases_share_usage(pare
         assert word["is_expired"]
         assert agent.post("/check-permission/", json=app).json()["is_expired"]
 
+        app_request = agent.post("/requests/", json={
+            "request_type": "APP_TIME_EXTENSION", "target_detail": "WinWord.exe", "requested_minutes": 15,
+        })
+        assert app_request.status_code == 201
+        assert parent.patch(f"/requests/{app_request.json()['id']}", json={"status": "APPROVED"}).status_code == 200
+        assert agent.post("/check-permission/", json=app).json()["time_limit_minutes"] == 16
+        late_request = agent.post("/requests/", json={
+            "request_type": "TIME_EXTENSION", "requested_minutes": 10,
+        })
+        assert late_request.status_code == 201
+
         instant = midnight
+        assert parent.patch(f"/requests/{late_request.json()['id']}", json={"status": "APPROVED"}).status_code == 409
         stats = agent.get("/usage-stats/").json()
         assert stats["daily_limit_minutes"] == 120
         assert stats["extension_label"] is None
         assert agent.post("/check-permission/", json=web).json()["requires_permission"]
-        assert agent.post("/check-permission/", json=app).json()["allowed"]
+        app_next_day = agent.post("/check-permission/", json=app).json()
+        assert app_next_day["allowed"]
+        assert app_next_day["time_limit_minutes"] == 1
         assert parent.delete(f"/children/{profile['id']}").status_code == 200
 
 
