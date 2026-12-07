@@ -1,3 +1,4 @@
+import json
 import os
 import sys
 import platform
@@ -15,7 +16,7 @@ Wants=network-online.target
 Type=simple
 User=root
 WorkingDirectory={working_dir}
-ExecStart={python_path} {agent_script}
+ExecStart=:{python_path} {agent_script}
 Restart=always
 RestartSec=2s
 KillMode=control-group
@@ -38,9 +39,9 @@ def generate_service_file(working_dir: str = "", python_path: str = "") -> str:
     agent_script = os.path.join(base_dir, "agent", "agent_main.py")
 
     return SYSTEMD_TEMPLATE.format(
-        working_dir=base_dir,
-        python_path=py_bin,
-        agent_script=agent_script
+        working_dir=base_dir.replace("%", "%%"),
+        python_path=json.dumps(py_bin.replace("%", "%%"), ensure_ascii=False),
+        agent_script=json.dumps(agent_script.replace("%", "%%"), ensure_ascii=False),
     )
 
 def install_systemd_daemon() -> bool:

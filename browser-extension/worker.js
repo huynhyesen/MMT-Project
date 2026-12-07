@@ -1,6 +1,9 @@
 const ALARM = "mmt-web-usage";
 const HOST_CAPTURE = "^https?://([a-z0-9.-]+)(?::[0-9]+)?(?:[/?#].*)?$";
 const MAX_SAMPLE_MS = 35_000;
+const WEB_TOKEN = /^[0-9a-f-]{36}\.([0-9]{1,12})\.[0-9a-f]{64}$/;
+const CURFEW_RULE_ID = 1001;
+const DAILY_RULE_ID = 1002;
 let work = Promise.resolve();
 let adultRules;
 
@@ -26,6 +29,19 @@ function domains(values) {
     ).sort();
 }
 
+function trustedServerOrigin(value) {
+    try {
+        const address = new URL(value);
+        if (["http:", "https:"].includes(address.protocol) && address.pathname === "/"
+            && !address.username && !address.password && !address.search && !address.hash) {
+            return address.origin;
+        }
+    } catch {
+        return null;
+    }
+    return null;
+}
+
 async function packagedAdultRules() {
     adultRules ??= await (await fetch(chrome.runtime.getURL("adult-rules.json"))).json();
     return adultRules;
@@ -41,6 +57,19 @@ function redirectRule(id, priority, kind, condition) {
     };
 }
 
+function beforeDeadline(deadline) {
+    return !Number.isFinite(deadline) || Date.now() < deadline;
+}
+
+function curfewActive(policy) {
+    return policy.restriction === "curfew" && beforeDeadline(policy.curfew_end_ms);
+}
+
+function dailyLimitReached(policy) {
+    return (policy.restriction === "daily" || policy.daily_remaining === 0)
+        && beforeDeadline(policy.usage_day_end_ms);
+}
+
 async function browserRules(policy, origin) {
     const result = [];
     for (const [index, rule] of (await packagedAdultRules()).entries()) {
@@ -49,13 +78,13 @@ async function browserRules(policy, origin) {
         const capture = regexFilter
             ? "^https?://(" + regexFilter.slice("^https?://".length, -"[:/]".length) + ")(?::[0-9]+)?(?:[/?#].*)?$"
             : HOST_CAPTURE;
-        result.push(redirectRule(100 + index, 5, "adult", requestDomains
+        result.push(redirectRule(100 + index, 6, "adult", requestDomains
             ? { regexFilter: capture, requestDomains }
             : { regexFilter: capture }));
     }
     const adult = domains(policy.adult);
     for (let start = 0; start < adult.length; start += 350) {
-        result.push(redirectRule(200 + start / 350, 5, "adult", {
+        result.push(redirectRule(200 + start / 350, 6, "adult", {
             regexFilter: HOST_CAPTURE, requestDomains: adult.slice(start, start + 350)
         }));
     }
@@ -64,13 +93,17 @@ async function browserRules(policy, origin) {
     const serverHost = new URL(origin).hostname;
     const exclusions = serverHost.startsWith("[") ? {} : { excludedRequestDomains: [serverHost] };
     const blocked = domains(policy.blocked);
-    if (blocked.length) result.push(redirectRule(1000, 4, "blocked", {
+    if (blocked.length) result.push(redirectRule(1000, 5, "blocked", {
         regexFilter: HOST_CAPTURE, requestDomains: blocked, ...exclusions
     }));
-    if (["curfew", "daily"].includes(policy.restriction)) {
-        result.push(redirectRule(1001, 3, policy.restriction, { regexFilter: HOST_CAPTURE, ...exclusions }));
+    if (curfewActive(policy)) {
+        result.push(redirectRule(CURFEW_RULE_ID, 4, "curfew", { regexFilter: HOST_CAPTURE, ...exclusions }));
+    }
+    if (dailyLimitReached(policy)) {
+        result.push(redirectRule(DAILY_RULE_ID, 3, "daily", { regexFilter: HOST_CAPTURE, ...exclusions }));
     }
     for (const [kind, id] of [["ask", 2000], ["expired", 3000]]) {
+        if (kind === "expired" && !beforeDeadline(policy.usage_day_end_ms)) continue;
         const hosts = domains(policy[kind]);
         for (let start = 0; start < hosts.length; start += 5) {
             const alternatives = hosts.slice(start, start + 5).map(host => host.replaceAll(".", "\\."));
@@ -82,18 +115,91 @@ async function browserRules(policy, origin) {
     return result;
 }
 
-async function installPolicy(policy, origin) {
+async function installPolicy(policy, origin, { replaceAll = Boolean(origin) } = {}) {
     const rules = await browserRules(policy, origin);
     // Startup updates only the packaged rules. A connected policy must reconcile all rules.
-    const desired = JSON.stringify({ origin, rules });
+    const desired = JSON.stringify({ origin, replaceAll, rules });
     const { installedRules } = await chrome.storage.session.get("installedRules");
     if (desired === installedRules) return;
     const previous = await chrome.declarativeNetRequest.getDynamicRules();
     const owned = previous.filter(rule => rule.id >= 100 && rule.id < 4000 || rule.id === 10001);
     // On browser restart retain the last downloaded restrictions until a fresh PIN session connects.
-    const removeRuleIds = owned.filter(rule => origin || (rule.id < 200)).map(rule => rule.id);
+    const removeRuleIds = owned.filter(rule => replaceAll || rule.id < 200).map(rule => rule.id);
     await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds, addRules: rules });
     await chrome.storage.session.set({ installedRules: desired });
+}
+
+async function installTrackingPolicy(tracking) {
+    await installPolicy(tracking.policy, tracking.origin);
+    const ruleDeadlines = {
+        curfew: tracking.policy.curfew_end_ms ?? null,
+        usageDay: tracking.policy.usage_day_end_ms ?? null,
+    };
+    const { ruleDeadlines: saved } = await chrome.storage.local.get("ruleDeadlines");
+    if (saved?.curfew !== ruleDeadlines.curfew || saved?.usageDay !== ruleDeadlines.usageDay) {
+        await chrome.storage.local.set({ ruleDeadlines });
+    }
+}
+
+async function removeExpiredRules({ discardUnknown = false } = {}) {
+    const { ruleDeadlines = {} } = await chrome.storage.local.get("ruleDeadlines");
+    const now = Date.now();
+    const ended = deadline => Number.isFinite(deadline) ? now >= deadline : discardUnknown;
+    const curfewEnded = ended(ruleDeadlines.curfew);
+    const dayEnded = ended(ruleDeadlines.usageDay);
+    if (!curfewEnded && !dayEnded) return;
+    const previous = await chrome.declarativeNetRequest.getDynamicRules();
+    const removeRuleIds = previous.filter(({ id }) => (
+        (curfewEnded && id === CURFEW_RULE_ID)
+        || (dayEnded && (id === DAILY_RULE_ID || id >= 3000 && id < 4000))
+    )).map(({ id }) => id);
+    if (removeRuleIds.length) {
+        await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds });
+        await chrome.storage.session.remove("installedRules");
+    }
+    if (curfewEnded) delete ruleDeadlines.curfew;
+    if (dayEnded) delete ruleDeadlines.usageDay;
+    await chrome.storage.local.set({ ruleDeadlines });
+}
+
+async function endTracking() {
+    await chrome.storage.session.remove("tracking");
+    await removeExpiredRules({ discardUnknown: true });
+}
+
+async function activeTracking() {
+    const { tracking } = await chrome.storage.session.get("tracking");
+    if (!tracking) return null;
+    const { trustedOrigin } = await chrome.storage.local.get("trustedOrigin");
+    const expiration = WEB_TOKEN.exec(tracking.token)?.[1];
+    if (tracking.origin !== trustedOrigin || !expiration || Date.now() >= Number(expiration) * 1000) {
+        await endTracking();
+        return null;
+    }
+    return tracking;
+}
+
+async function ensureUsageAlarm() {
+    if (!(await chrome.alarms.get(ALARM))) await chrome.alarms.create(ALARM, { periodInMinutes: 0.5 });
+}
+
+async function initializeRules() {
+    const { trustedOrigin } = await chrome.storage.local.get("trustedOrigin");
+    await installPolicy({}, null, { replaceAll: !trustedOrigin });
+    await removeExpiredRules({ discardUnknown: true });
+    await ensureUsageAlarm();
+}
+
+async function setTrustedServer(value) {
+    const origin = trustedServerOrigin(value);
+    if (!origin) return { error: "Nhập địa chỉ HTTP hoặc HTTPS của máy chủ, gồm cổng nếu có." };
+    const { trustedOrigin } = await chrome.storage.local.get("trustedOrigin");
+    if (origin !== trustedOrigin) {
+        await installPolicy({}, null, { replaceAll: true });
+        await chrome.storage.session.remove("tracking");
+        await chrome.storage.local.set({ trustedOrigin: origin, ruleDeadlines: {} });
+    }
+    return { origin };
 }
 
 async function activePage({ windowId, idleState } = {}) {
@@ -134,9 +240,10 @@ function backendRequest(tracking, path, options = {}) {
 
 function accessKind(host, policy) {
     if ((policy.blocked || []).some(domain => host === domain || host.endsWith("." + domain))) return "blocked";
-    if (policy.restriction) return policy.restriction;
+    if (curfewActive(policy)) return "curfew";
+    if (dailyLimitReached(policy)) return "daily";
     if (policy.ask?.includes(host)) return "ask";
-    if (policy.expired?.includes(host)) return "expired";
+    if (beforeDeadline(policy.usage_day_end_ms) && policy.expired?.includes(host)) return "expired";
     return "";
 }
 
@@ -155,20 +262,27 @@ async function enforceActivePage(page, tracking) {
 async function refreshPolicy(tracking) {
     try {
         const response = await backendRequest(tracking, "/web-tracking/policy");
-        if (!response.ok) return false;
+        if (response.status === 401) return "session-expired";
+        if (!response.ok) return "unavailable";
         const policy = await response.json();
-        if (!Array.isArray(policy.targets)) return false;
+        if (!Array.isArray(policy.targets)) return "unavailable";
         if (tracking.policy?.usage_day !== policy.usage_day) {
             tracking.pending = {};
             tracking.inflight = {};
         }
         tracking.policy = policy;
-        await installPolicy(policy, tracking.origin);
-        return true;
+        await installTrackingPolicy(tracking);
+        return "connected";
     } catch (error) {
         console.warn("MMT policy refresh", error);
-        return false;
+        return "unavailable";
     }
+}
+
+async function refreshActivePolicy(tracking) {
+    if (await refreshPolicy(tracking) !== "session-expired") return true;
+    await endTracking();
+    return false;
 }
 
 async function sendPendingUsage(tracking) {
@@ -188,7 +302,7 @@ async function sendPendingUsage(tracking) {
                 body: JSON.stringify({ host, ...batch })
             });
             if (response.status === 401) {
-                await chrome.storage.session.remove("tracking");
+                await endTracking();
                 return false;
             }
             if (response.ok) {
@@ -198,7 +312,7 @@ async function sendPendingUsage(tracking) {
                 if (tracking.pending[host] === 0) delete tracking.pending[host];
                 if (result.replayed || result.stale) {
                     await chrome.storage.session.set({ tracking });
-                    await refreshPolicy(tracking);
+                    if (!await refreshActivePolicy(tracking)) return false;
                     continue;
                 }
                 if (result.remaining_seconds === 0 || result.daily_remaining === 0) {
@@ -209,12 +323,12 @@ async function sendPendingUsage(tracking) {
                         tracking.policy.expired_usage[host] = result.used_seconds;
                     }
                     if (result.daily_remaining === 0) {
-                        tracking.policy.restriction = "daily";
+                        tracking.policy.daily_remaining = 0;
                         tracking.policy.daily_used_seconds = result.daily_used_seconds;
                     }
                     await chrome.storage.session.set({ tracking });
-                    await installPolicy(tracking.policy, tracking.origin);
-                    await refreshPolicy(tracking);
+                    await installTrackingPolicy(tracking);
+                    if (!await refreshActivePolicy(tracking)) return false;
                 } else {
                     if (Number.isFinite(result.remaining_seconds)) {
                         tracking.policy.remaining ??= {};
@@ -226,7 +340,7 @@ async function sendPendingUsage(tracking) {
                 delete tracking.inflight[host];
                 delete tracking.pending[host];
                 await chrome.storage.session.set({ tracking });
-                await refreshPolicy(tracking);
+                if (!await refreshActivePolicy(tracking)) return false;
             }
         } catch {
             // Try again on the next event.
@@ -236,7 +350,8 @@ async function sendPendingUsage(tracking) {
 }
 
 async function track(observation, { flush = false, refresh = false } = {}) {
-    const { tracking } = await chrome.storage.session.get("tracking");
+    await removeExpiredRules();
+    const tracking = await activeTracking();
     if (!tracking) return;
     const now = observation.at;
     const since = Math.max(tracking.since, now - MAX_SAMPLE_MS);
@@ -244,7 +359,7 @@ async function track(observation, { flush = false, refresh = false } = {}) {
     const page = await observation.page;
     if (refresh || now >= (tracking.policy.usage_day_end_ms ?? Infinity)
         || page && tracking.observedHost !== page.host) {
-        await refreshPolicy(tracking);
+        if (!await refreshActivePolicy(tracking)) return;
     }
     const policy = tracking.policy;
     const from = Math.max(since, policy.usage_day_start_ms ?? -Infinity);
@@ -267,10 +382,11 @@ async function track(observation, { flush = false, refresh = false } = {}) {
 
 async function reportBlockedAdultHost(tracking, host) {
     try {
-        await backendRequest(tracking, "/web-tracking/alert", {
+        const response = await backendRequest(tracking, "/web-tracking/alert", {
             method: "POST", headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ host })
         });
+        if (response.status === 401) await endTracking();
     } catch (error) {
         console.warn("MMT alert delivery", error);
     }
@@ -278,23 +394,27 @@ async function reportBlockedAdultHost(tracking, host) {
 
 async function connect(message, sender, observation) {
     const page = new URL(sender.url);
-    if (page.origin !== message.origin || !["/child/", "/child/index.html"].includes(page.pathname)) return false;
-    if (!/^[0-9a-f-]{36}\.[0-9]{1,12}\.[0-9a-f]{64}$/.test(message.token)) return false;
-    const { tracking: old } = await chrome.storage.session.get("tracking");
-    if (old && old.origin !== message.origin) return false;
+    if (sender.frameId !== 0 || !["/child/", "/child/index.html"].includes(page.pathname)) return "unavailable";
+    const { trustedOrigin } = await chrome.storage.local.get("trustedOrigin");
+    if (!trustedOrigin) return "unconfigured";
+    if (page.origin !== trustedOrigin) return "origin-mismatch";
+    const expiration = WEB_TOKEN.exec(message.token)?.[1];
+    if (!expiration || Date.now() >= Number(expiration) * 1000) return "session-expired";
+    const old = await activeTracking();
     const sameProfile = old?.token.split(".")[0] === message.token.split(".")[0];
     const tracking = sameProfile
         ? { ...old, token: message.token }
-        : { origin: message.origin, token: message.token, since: observation.at, pending: {} };
-    if (!await refreshPolicy(tracking)) return false;
+        : { origin: trustedOrigin, token: message.token, since: observation.at, pending: {} };
+    const status = await refreshPolicy(tracking);
+    if (status !== "connected") return status;
     await chrome.storage.session.set({ tracking });
-    if (!(await chrome.alarms.get(ALARM))) await chrome.alarms.create(ALARM, { periodInMinutes: 0.5 });
+    await ensureUsageAlarm();
     await track(observation);
-    return true;
+    return "connected";
 }
 
 async function reportContentWarning(sender) {
-    const { tracking } = await chrome.storage.session.get("tracking");
+    const tracking = await activeTracking();
     if (!tracking) return false;
     const page = await activePage();
     const host = hostname(sender.url);
@@ -318,6 +438,7 @@ async function reportContentWarning(sender) {
             method: "POST", headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ host })
         });
+        if (response.status === 401) await endTracking();
         return response.ok;
     } catch {
         return false;
@@ -325,6 +446,10 @@ async function reportContentWarning(sender) {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
+    if (message.type === "set-server" && sender.url === chrome.runtime.getURL("options.html")) {
+        enqueue(() => setTrustedServer(message.origin)).then(respond);
+        return true;
+    }
     if (message.type === "suspected-adult-content" && sender.frameId === 0 && sender.tab?.active && sender.url) {
         enqueue(() => reportContentWarning(sender)).then(handled => respond({ handled: handled === true }));
         return true;
@@ -335,27 +460,34 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     }
     if (message.type === "connect" && sender.url) {
         const observation = observePage();
-        enqueue(() => connect(message, sender, observation)).then(connected => respond({ connected: connected === true }));
+        enqueue(() => connect(message, sender, observation)).then(status => respond({
+            status: status || "unavailable",
+        }));
         return true;
     }
     if (message.type === "blocked-page" && sender.url?.startsWith(chrome.runtime.getURL("blocked.html") + "?")) {
         enqueue(async () => {
-            const { tracking } = await chrome.storage.session.get("tracking");
-            const host = hostname("https://" + message.host);
-            if (tracking && message.kind === "adult" && host) await reportBlockedAdultHost(tracking, host);
-            if (!tracking) return null;
+            const { trustedOrigin } = await chrome.storage.local.get("trustedOrigin");
+            if (!trustedOrigin) return null;
+            await removeExpiredRules();
+            const tracking = await activeTracking();
+            const params = new URL(sender.url).searchParams;
+            const kind = params.get("kind");
+            const host = hostname("https://" + params.get("host"));
+            if (tracking && kind === "adult" && host) await reportBlockedAdultHost(tracking, host);
             return {
-                origin: tracking.origin,
-                used_seconds: message.kind === "daily"
-                    ? tracking.policy.daily_used_seconds : tracking.policy.expired_usage?.[host]
+                origin: trustedOrigin,
+                used_seconds: kind === "daily"
+                    ? tracking?.policy.daily_used_seconds : tracking?.policy.expired_usage?.[host]
             };
         }).then(respond);
         return true;
     }
 });
 
-chrome.runtime.onInstalled.addListener(() => enqueue(() => installPolicy({}, null)));
-chrome.runtime.onStartup.addListener(() => enqueue(() => installPolicy({}, null)));
+chrome.runtime.onInstalled.addListener(() => enqueue(initializeRules));
+chrome.runtime.onStartup.addListener(() => enqueue(initializeRules));
+chrome.action.onClicked.addListener(() => chrome.runtime.openOptionsPage());
 chrome.tabs.onActivated.addListener(() => enqueueTracking({ flush: true }));
 chrome.tabs.onUpdated.addListener((_tab, changes) => {
     if (changes.url || changes.audible !== undefined) enqueueTracking({ flush: true });

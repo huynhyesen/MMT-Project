@@ -1,4 +1,4 @@
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 from typing import Annotated, Literal, Optional, List
 from datetime import date, datetime
 from uuid import UUID
@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
 CurfewTime = Annotated[str, Field(pattern=r"^(?:[01]?[0-9]|2[0-3]):[0-5][0-9]$")]
+NonblankText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 class TelemetryCreate(BaseModel):
     app_name: str
@@ -30,17 +31,22 @@ class CheckPermissionRequest(BaseModel):
 
 
 class ChildRequestCreate(BaseModel):
-    request_type: str # 'PERMISSION_WEB', 'PERMISSION_APP', 'TIME_EXTENSION'
+    request_type: Literal[
+        "TIME_EXTENSION", "WEB_TIME_EXTENSION", "APP_TIME_EXTENSION",
+        "PERMISSION_WEB", "PERMISSION_WEBSITE", "PERMISSION_APP",
+        "UNLOCK_WEB", "UNLOCK_WEBSITE", "UNLOCK_APP",
+    ]
     target_detail: Optional[str] = None
-    reason_from_child: Optional[str] = "Con xin phép cha mẹ"
+    reason_from_child: NonblankText = "Con xin phép cha mẹ"
     category: Optional[str] = None
-    requested_minutes: Optional[int] = Field(default=0, ge=0, le=1440)
+    requested_minutes: int = Field(default=30, ge=0, le=1440)
 
 class ChildRequestResponse(BaseModel):
     id: int
     child_name: Optional[str] = None
     request_type: str
     target_detail: Optional[str] = None
+    requested_minutes: int = 30
     reason_from_child: Optional[str] = None
     status: str
     parent_feedback: Optional[str] = None
@@ -133,8 +139,9 @@ class AppWebRuleResponse(BaseModel):
 
 # Schemas cho Thiết lập lần đầu (Onboarding Setup)
 class OnboardingSetupRequest(BaseModel):
-    learning_limit_minutes: int = 180
-    entertainment_limit_minutes: int = 45
+    daily_limit_minutes: Optional[int] = Field(default=None, ge=1, le=1440)
+    learning_limit_minutes: int = Field(default=180, ge=0, le=1440)
+    entertainment_limit_minutes: int = Field(default=45, ge=0, le=1440)
     bedtime: CurfewTime = "22:00"
     wakeup_time: CurfewTime = "06:00"
     allowed_sites: List[str] = ["khanacademy.org", "wikipedia.org", "duolingo.com"]
@@ -168,10 +175,10 @@ class ChildLoginRequest(BaseModel):
 
 # Schemas cho Cảnh báo truy cập web lạ / chưa phép & AI Content Filter
 class AlertLogCreate(BaseModel):
-    target_value: str
-    reason: Optional[str] = "Truy cập web lạ chưa được cha mẹ cho phép"
+    target_value: NonblankText
+    reason: NonblankText = "Truy cập web lạ chưa được cha mẹ cho phép"
     category: Optional[str] = "UNAPPROVED_ACCESS" # 'AI_CONTENT_TEXT', 'AI_CONTENT_IMAGE', 'ANTI_TAMPER_ATTEMPT', 'UNAPPROVED_ACCESS'
-    is_web: Optional[bool] = True
+    is_web: bool = True
 
 class AlertLogResponse(BaseModel):
     id: int

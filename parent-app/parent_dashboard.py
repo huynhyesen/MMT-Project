@@ -3,6 +3,7 @@ from tkinter import ttk, messagebox, simpledialog
 import base64
 import json
 import os
+import urllib.error
 import urllib.request
 
 API_BASE = "http://127.0.0.1:8008"
@@ -31,8 +32,17 @@ def send_api(endpoint, data=None, method="GET"):
                 API_BASE = base
                 os.environ["MMT_PARENT_PASSWORD"] = password
                 return json.loads(resp.read().decode("utf-8")), None
-        except Exception:
+        except urllib.error.HTTPError as error:
+            try:
+                body = json.load(error)
+            except (OSError, ValueError):
+                body = {}
+            detail = body.get("detail") if isinstance(body, dict) else None
+            return None, detail if isinstance(detail, str) else f"Máy chủ trả về lỗi HTTP {error.code}."
+        except OSError:
             continue
+        except ValueError:
+            return None, "Máy chủ trả về dữ liệu không hợp lệ."
     return None, "Không thể kết nối Backend Server trên cổng 8008 hoặc 8000"
 
 def save_settings():
@@ -42,13 +52,18 @@ def save_settings():
     bedtime_val = bedtime_var.get().strip() or "22:00"
     wakeup_val = wakeup_var.get().strip() or "06:00"
     
-    if not limit or not limit.isdigit():
-        messagebox.showwarning("Lỗi", "Vui lòng nhập số phút giới hạn hợp lệ!")
+    if not limit.isascii() or not limit.isdigit() or len(limit) > 4 or not 1 <= int(limit) <= 1440:
+        messagebox.showwarning("Lỗi", "Vui lòng nhập hạn mức từ 1 đến 1440 phút.")
+        return
+    if not messagebox.askyesno(
+        "Lưu cấu hình",
+        "Áp dụng hạn mức này cho tất cả hồ sơ trẻ và lưu danh sách quy tắc gốc?",
+    ):
         return
 
     blocked_list = [k.strip() for k in blocked_apps.split(",") if k.strip()]
     payload = {
-        "learning_limit_minutes": int(limit),
+        "daily_limit_minutes": int(limit),
         "entertainment_limit_minutes": 45,
         "bedtime": bedtime_val,
         "wakeup_time": wakeup_val,
@@ -66,8 +81,7 @@ def load_initial_config():
     """Tải cấu hình ban đầu từ Backend để điền vào form"""
     data, err = send_api("/onboarding/config")
     if not err and data:
-        if "learning_limit_minutes" in data:
-            limit_var.set(str(data["learning_limit_minutes"]))
+        limit_var.set(str(data.get("daily_limit_minutes", 120)))
         if "bedtime" in data:
             bedtime_var.set(str(data["bedtime"]))
         if "wakeup_time" in data:
@@ -183,12 +197,17 @@ def reset_rules():
 
 def reset_all():
     """Khôi phục cài đặt gốc toàn diện"""
-    if messagebox.askyesno("CẢNH BÁO", "Bạn có chắc muốn KHÔI PHỤC CÀI ĐẶT GỐC toàn bộ hệ thống?"):
+    if messagebox.askyesno(
+        "Khôi phục cài đặt gốc",
+        "Đặt lại giờ giới nghiêm, hạn mức và quy tắc mặc định. Xóa thời gian sử dụng và yêu cầu. "
+        "Hồ sơ trẻ và thiết bị đã ghép nối vẫn được giữ. Tiếp tục?",
+    ):
         res, err = send_api("/reset/all", {}, method="POST")
         if err:
             messagebox.showerror("Lỗi", str(err))
         else:
             messagebox.showinfo("Thành công", "⚠️ Hệ thống đã được khôi phục về cài đặt gốc!")
+            load_initial_config()
             load_requests()
 
 # ==========================================

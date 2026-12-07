@@ -1,6 +1,6 @@
 """Read and evaluate the household curfew against a single clock."""
 
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from sqlalchemy.dialects.sqlite import insert
@@ -50,6 +50,25 @@ def current_curfew(db):
         server_time=now.astimezone(timezone.utc),
         is_within_curfew=is_within_curfew(bedtime, wakeup, now),
     )
+
+
+def curfew_end_ms(curfew):
+    if not curfew.is_within_curfew:
+        return None
+    zone = ZoneInfo(curfew.timezone)
+    now = curfew.server_time.astimezone(zone)
+    wakeup = time.fromisoformat(curfew.wakeup_time)
+    end_day = now.date() + timedelta(days=now.time() >= wakeup)
+    end = datetime.combine(end_day, wakeup, zone)
+    end_utc = end.astimezone(timezone.utc)
+    if end.utcoffset() == now.utcoffset() and end_utc.astimezone(zone) == end:
+        return int(end_utc.timestamp() * 1000)
+
+    # A clock change may skip the wakeup time or repeat part of the curfew.
+    minute = curfew.server_time.astimezone(timezone.utc).replace(second=0, microsecond=0) + timedelta(minutes=1)
+    while is_within_curfew(curfew.bedtime, curfew.wakeup_time, minute.astimezone(zone)):
+        minute += timedelta(minutes=1)
+    return int(minute.timestamp() * 1000)
 
 
 def store_curfew(db, bedtime, wakeup_time, timezone_name=None):

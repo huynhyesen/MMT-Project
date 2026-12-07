@@ -153,6 +153,8 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
             }
             refreshVisibleUsageStats();
             if (tabName === "curfew") fetchCurfew();
+            if (tabName === "requests") fetchRequests();
+            if (tabName === "alerts") fetchAlerts();
         }
 
         function toggleMobileMenu() {
@@ -178,6 +180,8 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
                     wsBadge.className = "inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-900/60 text-emerald-300 border border-emerald-500/40";
                     wsBadge.innerHTML = `<span class="w-1.5 h-1.5 mr-1 rounded-full bg-emerald-400"></span>Đã kết nối 🟢`;
                     showServerNotice(false);
+                    fetchRequests();
+                    fetchAlerts();
                 };
 
                 ws.onmessage = (event) => {
@@ -224,9 +228,17 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
                             fetchChildren().then(fetchUsageStats);
                         } else if (data.type === "CURFEW_UPDATED") {
                             fetchCurfew();
-                        } else if (data.type === "RULES_UPDATED") {
+                        } else if (data.type === "ONBOARDING_UPDATED") {
+                            fetchCurfew();
+                            fetchRules();
+                            fetchChildren().then(fetchUsageStats);
+                        } else if (data.type === "RULES_UPDATED" || data.type === "RULES_RESET") {
                             fetchRules();
                             fetchUsageStats();
+                        } else if (data.type === "REQUESTS_RESET") {
+                            fetchRequests();
+                        } else if (data.type === "FULL_RESET") {
+                            refreshAfterFullReset();
                         } else if (data.type === "REQUEST_DECIDED") {
                             fetchRequests();
                             fetchRules();
@@ -302,7 +314,10 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
             return sendMessageFrom("parent-quick-msg");
         }
 
+        let requestsRequestId = 0;
+
         async function fetchRequests() {
+            const requestId = ++requestsRequestId;
             const container = document.getElementById("requests-container");
             const navBadge = document.getElementById("nav-pending-badge");
             const overviewPendingReq = document.getElementById("overview-pending-req");
@@ -311,6 +326,7 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
                 const response = await consoleFetch(`${API_BASE}/requests/`);
                 if (!response.ok) throw new Error("HTTP error " + response.status);
                 const data = await response.json();
+                if (requestId !== requestsRequestId) return;
                 container.innerHTML = "";
 
                 const pendingCount = data.filter(r => r.status === "PENDING").length;
@@ -390,6 +406,7 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
                     container.appendChild(card);
                 });
             } catch (error) {
+                if (requestId !== requestsRequestId) return;
                 container.innerHTML = `<p class="text-rose-500 text-xs py-4 text-center">Lỗi khi tải dữ liệu: ${escapeHtml(error.message)}</p>`;
             }
         }
@@ -688,13 +705,13 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
                 : active ? "🌙 Đang giới nghiêm" : "🟢 Bình thường";
         }
 
-        async function fetchCurfew() {
+        async function fetchCurfew(replaceForm = false) {
             const requestId = ++curfewRequestId;
             try {
                 const res = await consoleFetch(`${API_BASE}/curfew/`, { cache: "no-store" });
                 if (!res.ok) return;
                 const data = await res.json();
-                if (requestId === curfewRequestId) renderCurfew(data);
+                if (requestId === curfewRequestId) renderCurfew(data, replaceForm);
             } catch (error) {
                 console.error("Lỗi tải giờ giới nghiêm", error);
             }
@@ -834,7 +851,7 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
             const pin = document.getElementById("cpPin").value;
             const deviceName = document.getElementById("cpDevice").value.trim();
             const avatar = document.getElementById("cpAvatar").value || "🧒";
-            const limit = parseInt(document.getElementById("cpLimit").value, 10) || 120;
+            const limit = document.getElementById("cpLimit").value;
 
             try {
                 const res = await consoleFetch(`${API_BASE}/children/`, {
@@ -846,7 +863,7 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
                         age: age,
                         pin: pin,
                         device_name: deviceName || null,
-                        daily_limit_minutes: limit
+                        daily_limit_minutes: limit === "" ? undefined : Number(limit)
                     })
                 });
                 const data = await res.json();
@@ -909,7 +926,10 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
             }
         }
 
+        let alertsRequestId = 0;
+
         async function fetchAlerts() {
+            const requestId = ++alertsRequestId;
             const container = document.getElementById("alerts-list-container");
             const countBadge = document.getElementById("alerts-count-badge");
             const navAlertsBadge = document.getElementById("nav-alerts-badge");
@@ -918,6 +938,7 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
                 const res = await consoleFetch(`${API_BASE}/alerts/`);
                 if (!res.ok) return;
                 const alerts = await res.json();
+                if (requestId !== alertsRequestId) return;
 
                 if (countBadge) countBadge.innerText = alerts.length;
                 if (navAlertsBadge) {
@@ -1161,6 +1182,13 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
             }
         }
 
+        function refreshAfterFullReset() {
+            fetchCurfew(true);
+            fetchRules();
+            fetchRequests();
+            fetchChildren().then(fetchUsageStats);
+        }
+
         async function handleReset(type) {
             let confirmMsg = "";
             let endpoint = "";
@@ -1175,7 +1203,7 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
                 confirmMsg = "Bạn có chắc muốn làm sạch toàn bộ lịch sử yêu cầu?";
                 endpoint = "/reset/requests";
             } else if (type === "all") {
-                confirmMsg = "CẢNH BÁO: Thao tác này sẽ khôi phục cài đặt gốc toàn bộ hệ thống. Bạn có muốn tiếp tục?";
+                confirmMsg = "Khôi phục giờ giới nghiêm, hạn mức và quy tắc mặc định, đồng thời xóa thời gian sử dụng và lịch sử yêu cầu? Hồ sơ trẻ và thiết bị đã ghép nối sẽ được giữ lại.";
                 endpoint = "/reset/all";
             }
 
@@ -1184,14 +1212,19 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
             try {
                 const res = await consoleFetch(`${API_BASE}${endpoint}`, { method: "POST" });
                 const result = await res.json();
-                if (res.ok) {
-                    showToast(result.message || "Thao tác reset thành công!", "success");
-                    fetchUsageStats();
-                    fetchRules();
-                    fetchRequests();
+                if (!res.ok) {
+                    throw new Error(typeof result.detail === "string" ? result.detail : "Không thể đặt lại dữ liệu.");
                 }
+                showToast(result.message || "Thao tác đặt lại thành công!", "success");
+                if (type === "all") {
+                    refreshAfterFullReset();
+                    return;
+                }
+                fetchUsageStats();
+                fetchRules();
+                fetchRequests();
             } catch (err) {
-                alert("Lỗi kết nối máy chủ: " + err.message);
+                showToast(err.message, "danger");
             }
         }
 

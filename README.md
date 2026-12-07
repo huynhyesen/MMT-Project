@@ -34,7 +34,7 @@ Chạy launcher từ thư mục dự án.
 | Windows, Command Prompt | `KhoiDong_ChaMe.bat` |
 | Linux | `bash KhoiDong_ChaMe.sh` |
 
-Launcher tạo môi trường Python khi cần và hỏi mật khẩu nếu `MMT_PARENT_PASSWORD` chưa được đặt. Trên Windows, nhập mật khẩu ở cửa sổ **MMT Backend Server**.
+Launcher tạo môi trường Python khi cần và hỏi mật khẩu nếu `MMT_PARENT_PASSWORD` chưa được đặt. Backend chạy trong cửa sổ launcher. Nhấn `Ctrl+C` tại đó để dừng. Nếu cổng `8008` đang được dùng, hãy kiểm tra chương trình đang giữ cổng trước khi chạy lại.
 
 Mở `http://localhost:8008/parent/` trên máy phụ huynh. Tên đăng nhập là **`parent`**. Dùng mật khẩu vừa nhập hoặc giá trị đã cấu hình trong `MMT_PARENT_PASSWORD`. Giữ Backend chạy trong lúc sử dụng app.
 
@@ -55,13 +55,16 @@ Chay_MayCon.bat --pair
 bash Chay_MayCon.sh --pair
 ```
 
+Máy con đã ghép nối dùng địa chỉ đã lưu. Khi máy phụ huynh đổi IP hoặc cổng, chạy launcher máy con với `--server http://IP_MOI:8008` để dùng địa chỉ mới.
+
 ### 3. Bật đếm giờ web và lọc 18+
 
 Cài tiện ích trong hồ sơ Chrome hoặc Edge mà trẻ sử dụng trên máy con.
 
 1. Mở `chrome://extensions` hoặc `edge://extensions`.
 2. Bật **Chế độ dành cho nhà phát triển**, chọn **Tải tiện ích đã giải nén** (*Load unpacked*) và chọn thư mục `browser-extension` trong dự án.
-3. Mở lại **Góc Của Con** từ Agent và đăng nhập PIN. Chờ dòng **Tiện ích MMT đang lọc web và đếm giờ trong hồ sơ trình duyệt này**. Sau khi khởi động lại trình duyệt, mở lại dashboard để kết nối phiên theo dõi.
+3. Phụ huynh mở **Tùy chọn tiện ích** của MMT, nhập và lưu địa chỉ Backend hiển thị trên máy phụ huynh, ví dụ `http://192.168.1.10:8008`. Nhập đúng giao thức, địa chỉ và cổng mà máy con dùng. Cập nhật lại mục này khi địa chỉ Backend thay đổi.
+4. Mở lại **Góc Của Con** từ Agent và đăng nhập PIN. Chờ dòng **Tiện ích MMT đang lọc web và đếm giờ trong hồ sơ trình duyệt này**. Sau khi khởi động lại trình duyệt, mở lại dashboard để kết nối phiên theo dõi.
 
 Web thông thường và tên miền chưa phân loại được mở ngay. Trên dashboard phụ huynh, dùng **Quy tắc Web/App** để đặt riêng một tên miền:
 
@@ -88,14 +91,14 @@ Agent áp dụng quy tắc ứng dụng theo tên tiến trình, ví dụ `Roblo
 
 Trong dashboard phụ huynh, mở **Giờ giới nghiêm**, nhập giờ bắt đầu và kết thúc rồi bấm lưu. **Múi giờ áp dụng** mặc định là Việt Nam (`Asia/Ho_Chi_Minh`, UTC+7). Nhập `00:55` cho 12 giờ 55 phút đêm. Khung `00:55–06:00` bắt đầu lúc 00:55 và kết thúc đúng lúc 06:00.
 
-Giờ giới nghiêm, hạn mức và báo cáo trong ngày đều theo múi giờ áp dụng. Cấu hình cũ chưa có múi giờ tự động dùng giờ Việt Nam. Múi giờ đã lưu vẫn được giữ. Để chuyển một cấu hình cũ về giờ Việt Nam, chọn `Asia/Ho_Chi_Minh` rồi lưu.
+Giờ giới nghiêm, hạn mức và báo cáo trong ngày đều theo múi giờ áp dụng. Để dùng giờ Việt Nam, chọn `Asia/Ho_Chi_Minh` rồi lưu.
 
-Các lượt duyệt mở web/app và cộng giờ được cấp trong ngày hiện tại. Chúng hết hiệu lực lúc 00:00 theo múi giờ áp dụng. Hạn mức gốc do phụ huynh đặt được lưu riêng. Hạn mức và quy tắc đã lưu từ bản cũ vẫn được dùng làm cấu hình gốc.
+Các lượt duyệt mở web/app và cộng giờ được cấp trong ngày hiện tại. Chúng hết hiệu lực lúc 00:00 theo múi giờ áp dụng. Hạn mức gốc do phụ huynh đặt được lưu riêng.
 
 ## Cập nhật và khôi phục
 
 - Khi cập nhật, tắt Backend và Agent rồi sao lưu `backend/app.db` trên máy phụ huynh. Trong thư mục dự án đang ở nhánh `main`, chạy `git pull --ff-only origin main` trên hai máy. Khởi động lại Backend và Agent, sau đó bấm **Tải lại** trên thẻ tiện ích Chrome/Edge.
-- Nếu dùng bản clone mới và muốn giữ hồ sơ cũ, chép bản sao `backend/app.db` vào đúng đường dẫn ở bản clone mới trước lần chạy đầu tiên. Agent cũ chưa có thông tin xác thực của phiên bản này cần ghép lại qua **Hồ sơ trẻ → Đổi máy**.
+- Backend tạo cơ sở dữ liệu khi khởi động lần đầu. Khi chuyển từ phiên bản có cấu trúc cơ sở dữ liệu khác, hãy dừng Backend, chuyển `backend/app.db` sang nơi sao lưu rồi khởi động lại để tạo cơ sở dữ liệu mới. Sau đó tạo lại hồ sơ trẻ và chạy launcher máy con với `--pair` để ghép nối lại.
 - `GoChan_MayCon.bat` và `GoChan_MayCon.sh` dùng để khôi phục khi mục chặn MMT còn sót trong file `hosts` sau khi Agent đã tắt, chẳng hạn sau một lần tắt máy đột ngột. Agent tự dọn các mục này khi thoát bình thường. Việc chạy công cụ khôi phục chỉ tác động đến lớp chặn qua `hosts`.
 
 ## Phát triển và kiểm thử
@@ -117,4 +120,4 @@ Trên Windows, có thể dùng `python -m venv .venv` rồi thay `python` trong 
 
 Khi thêm lớp Tailwind vào dashboard, dùng Tailwind CSS 3.4.19 để tạo lại `backend/app/assets/dashboard.css` từ HTML và JavaScript của hai dashboard, `backend/app/main.py` và `backend/app/services/classification.py`.
 
-Chạy kiểm thử của tiện ích với Node.js 20 trở lên bằng lệnh `node --test browser-extension/tests/worker.test.cjs`.
+Chạy kiểm thử tiện ích và dashboard với Node.js 20 trở lên bằng lệnh `node --test browser-extension/tests/*.test.cjs`.

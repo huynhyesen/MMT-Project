@@ -67,7 +67,7 @@ def test_app_blocker_closes_only_matching_executable(monkeypatch):
         )
         for index, name in enumerate(names, start=100)
     ]
-    monkeypatch.setattr(blocker.psutil, "process_iter", lambda attrs: processes)
+    monkeypatch.setattr("psutil.process_iter", lambda attrs: processes)
     monkeypatch.setattr(blocker.os, "getpid", lambda: 99)
 
     assert blocker.kill_blocked_process("game")

@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, Integer, Boolean, DateTime, ForeignKey, Text, Index
+from sqlalchemy import Column, String, Integer, Boolean, DateTime, ForeignKey, Text, Index, false, true
 from sqlalchemy.sql import func
 from datetime import datetime
 import uuid
@@ -28,17 +28,17 @@ class Device(Base):
     pairing_expires_at = Column(DateTime, nullable=True)
 
     pairing_token = Column(String(100), nullable=True)
-    is_paired = Column(Boolean, default=False)
+    is_paired = Column(Boolean, default=False, server_default=false())
 
     status = Column(String(20), default="OFFLINE")
     user_id = Column(String, ForeignKey("users.id"), nullable=True)
     child_profile_id = Column(Integer, ForeignKey("child_profiles.id"), nullable=True)
 
-    platform = Column(String(50), default="Linux")
+    platform = Column(String(50), default="Linux", server_default="Linux")
     ip_address = Column(String(50), nullable=True)
 
-    anti_tamper_active = Column(Boolean, default=True)
-    content_filter_active = Column(Boolean, default=True)
+    anti_tamper_active = Column(Boolean, default=True, server_default=true())
+    content_filter_active = Column(Boolean, default=True, server_default=true())
 
     last_seen = Column(DateTime, nullable=True)
     created_at = Column(
@@ -113,6 +113,7 @@ class ChildRequest(Base):
     id = Column(Integer, primary_key=True, autoincrement=True, index=True)
     request_type = Column(String(50), nullable=False) # 'TIME_EXTENSION', 'PERMISSION_WEB', 'PERMISSION_APP'
     target_detail = Column(String(255), nullable=False, default="")
+    requested_minutes = Column(Integer, nullable=False, default=30, server_default="30")
     reason_from_child = Column(Text, nullable=False)
     status = Column(String(20), default="PENDING")    # PENDING, APPROVED, REJECTED
     parent_feedback = Column(Text, nullable=True)
@@ -156,6 +157,6 @@ class AlertLog(Base):
     id = Column(Integer, primary_key=True, autoincrement=True, index=True)
     target_value = Column(String(255), nullable=False)
     reason = Column(String(255), nullable=False)
-    category = Column(String(50), default="UNAPPROVED_ACCESS") # 'AI_CONTENT_TEXT', 'AI_CONTENT_IMAGE', 'ANTI_TAMPER_ATTEMPT', 'UNAPPROVED_ACCESS'
+    category = Column(String(50), default="UNAPPROVED_ACCESS", server_default="UNAPPROVED_ACCESS")
     is_web = Column(Boolean, default=True)
     timestamp = Column(DateTime, server_default=func.now(), default=datetime.utcnow)

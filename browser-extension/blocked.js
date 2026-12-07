@@ -36,13 +36,14 @@ chrome.runtime.sendMessage({ type: "blocked-page", kind, host }).then(context =>
         used.textContent = `Đã dùng ${minutes} phút${seconds ? " " + seconds + " giây" : ""}.`;
         used.hidden = false;
     }
-    if (action && (kind === "daily" || host)) {
-        const request = document.getElementById("request");
-        const url = new URL(dashboard);
+    const request = document.getElementById("request");
+    const url = new URL(dashboard);
+    const canRequest = action && (kind === "daily" || host);
+    if (canRequest) {
         url.searchParams.set("web_request", kind);
         if (kind !== "daily") url.searchParams.set("host", host);
-        request.href = url.href;
-        request.textContent = action;
-        request.hidden = false;
     }
+    request.textContent = canRequest ? action : "Mở Góc Của Con";
+    request.href = url.href;
+    request.hidden = false;
 }).catch(() => {});

@@ -12,10 +12,12 @@ const origin = "http://127.0.0.1:8008";
 const extensionOrigin = "chrome-extension://fixture/";
 const token = "ab123456-cd12-34ef-5678-abcdefabcdef.1680000000." + "a".repeat(64);
 
-function fakeBrowser(policy, { loseFirstResponse = false } = {}) {
+function fakeBrowser(policy, { loseFirstResponse = false, trustedOrigin = origin } = {}) {
     const handlers = {};
     const writes = [];
     const storage = {};
+    const persistent = { trustedOrigin };
+    const policyRequests = [];
     const reports = [];
     const alerts = [];
     const warnings = [];
@@ -26,12 +28,14 @@ function fakeBrowser(policy, { loseFirstResponse = false } = {}) {
     let activity = "active";
     let focused = true;
     let waitForPolicy;
+    let policyStatus = 200;
 
     const chrome = {
         runtime: {
             getURL: file => extensionOrigin + file,
             onMessage: event("message"), onInstalled: event("installed"), onStartup: event("startup"),
         },
+        action: { onClicked: event("toolbar") },
         alarms: { get: async () => null, create: async () => {}, onAlarm: event("alarm") },
         windows: {
             WINDOW_ID_NONE: -1,
@@ -39,11 +43,13 @@ function fakeBrowser(policy, { loseFirstResponse = false } = {}) {
             onFocusChanged: event("focus"),
         },
         idle: { queryState: async () => activity, setDetectionInterval() {}, onStateChanged: event("idle") },
-        storage: { session: {
-            get: async key => ({ [key]: structuredClone(storage[key]) }),
-            set: async value => { Object.assign(storage, structuredClone(value)); },
-            remove: async key => { delete storage[key]; },
-        }},
+        storage: Object.fromEntries(Object.entries({ session: storage, local: persistent }).map(([area, data]) => [
+            area, {
+                get: async key => ({ [key]: structuredClone(data[key]) }),
+                set: async value => { Object.assign(data, structuredClone(value)); },
+                remove: async key => { delete data[key]; },
+            },
+        ])),
         tabs: {
             query: async () => [{ windowId: 1, ...page }], get: async () => page,
             update: async (id, { url }) => { writes.push(url); page = { id, url }; },
@@ -51,7 +57,7 @@ function fakeBrowser(policy, { loseFirstResponse = false } = {}) {
         },
         declarativeNetRequest: {
             getDynamicRules: async () => structuredClone(installed),
-            updateDynamicRules: async ({ removeRuleIds, addRules }) => {
+            updateDynamicRules: async ({ removeRuleIds, addRules = [] }) => {
                 installed = installed.filter(rule => !removeRuleIds.includes(rule.id)).concat(structuredClone(addRules));
             },
         },
@@ -61,13 +67,15 @@ function fakeBrowser(policy, { loseFirstResponse = false } = {}) {
         fetch: async (url, options) => {
             if (url === extensionOrigin + "adult-rules.json") return { json: async () => adultRules };
             assert.equal(options.headers.Authorization, "Bearer " + token);
-            if (url === origin + "/web-tracking/policy") {
+            const address = new URL(url);
+            if (address.pathname === "/web-tracking/policy") {
+                policyRequests.push(address.origin);
                 if (waitForPolicy) {
                     const wait = waitForPolicy;
                     waitForPolicy = null;
                     await wait();
                 }
-                return { ok: true, json: async () => structuredClone(policy) };
+                return { ok: policyStatus === 200, status: policyStatus, json: async () => structuredClone(policy) };
             }
             const payload = JSON.parse(options.body);
             if (url === origin + "/web-tracking/alert") {
@@ -95,7 +103,9 @@ function fakeBrowser(policy, { loseFirstResponse = false } = {}) {
     });
     vm.runInContext(source, context);
     return {
-        handlers, writes, reports, alerts, warnings,
+        handlers, writes, reports, alerts, warnings, policyRequests, persistent,
+        tracking: () => structuredClone(storage.tracking),
+        setPolicyStatus: status => { policyStatus = status; },
         rules: () => installed,
         navigate: (url, audible = false) => { page = { id: 4, url, audible }; },
         setActivity: state => { activity = state; },
@@ -117,9 +127,12 @@ function fakeBrowser(policy, { loseFirstResponse = false } = {}) {
         },
         settle: () => vm.runInContext("work", context),
         message: (value, sender) => new Promise(resolve => handlers.message(value, sender, resolve)),
-        connect: () => new Promise(resolve => handlers.message({
-            type: "connect", origin, token
-        }, { url: origin + "/child/#device=fixture" }, resolve)),
+        connect: (server = origin, frameId = 0) => new Promise(resolve => handlers.message({
+            type: "connect", token
+        }, { url: server + "/child/#device=fixture", frameId }, resolve)),
+        configure: server => new Promise(resolve => handlers.message({
+            type: "set-server", origin: server
+        }, { url: extensionOrigin + "options.html" }, resolve)),
     };
 }
 
@@ -128,12 +141,45 @@ test("the manifest exposes the notice page and attaches only the bridge to dashb
     assert.deepEqual(manifest.content_scripts[0].matches, ["http://*/child/*", "https://*/child/*"]);
     assert.equal(manifest.content_scripts[0].run_at, "document_start");
     assert.deepEqual(manifest.web_accessible_resources[0].resources, ["blocked.html"]);
+    assert.equal(manifest.options_ui.page, "options.html");
+});
+
+test("only extension settings can set or change the trusted server", async () => {
+    const nextOrigin = "http://192.168.1.20:8010";
+    const browser = fakeBrowser({ targets: [], blocked: ["blocked.example"] }, { trustedOrigin: null });
+
+    assert.equal((await browser.connect()).status, "unconfigured");
+    assert.equal(browser.handlers.message(
+        { type: "set-server", origin },
+        { url: origin + "/child/" },
+        () => assert.fail("Web pages cannot configure the extension")
+    ), undefined);
+    assert.deepEqual(browser.policyRequests, []);
+    assert.match((await browser.configure(origin + "/parent/")).error, /HTTP/);
+    assert.equal((await browser.configure(origin + "/")).origin, origin);
+    assert.equal((await browser.connect(origin, 1)).status, "unavailable");
+    assert.equal((await browser.connect()).status, "connected");
+    assert(browser.rules().some(rule => rule.id === 1000));
+    assert(browser.policyRequests.every(address => address === origin));
+
+    assert.equal((await browser.connect(nextOrigin)).status, "origin-mismatch");
+    assert(!browser.policyRequests.includes(nextOrigin));
+    assert.equal((await browser.configure(nextOrigin)).origin, nextOrigin);
+    assert.equal(browser.tracking(), undefined);
+    assert(browser.rules().every(rule => rule.id < 200));
+    browser.restart();
+    await browser.settle();
+    assert.equal((await browser.connect()).status, "origin-mismatch");
+    assert.equal((await browser.connect(nextOrigin)).status, "connected");
+    assert.equal(browser.policyRequests.at(-1), nextOrigin);
+    assert.equal(browser.persistent.trustedOrigin, nextOrigin);
+    assert(!JSON.stringify(browser.persistent).includes(token));
 });
 
 test("the browser redirects adult and restricted sites, passing only the domain", async () => {
     const policy = { targets: [], ask: ["lesson.example"], blocked: ["blocked.example"], adult: ["extra.example"] };
     const browser = fakeBrowser(policy);
-    assert.equal((await browser.connect()).connected, true);
+    assert.equal((await browser.connect()).status, "connected");
     const match = browser.rules().find(rule =>
         rule.action.redirect.regexSubstitution.includes("kind=adult") &&
         new RegExp(rule.condition.regexFilter).test("https://test-p0rn.example/path?private=1") &&
@@ -162,7 +208,7 @@ test("the worker records ordinary websites and redirects the active tab when its
         targets: ["lesson.example"], expired: [], remaining: { "lesson.example": 3 }, track_unrestricted: true
     };
     const browser = fakeBrowser(policy);
-    assert.equal((await browser.connect()).connected, true);
+    assert.equal((await browser.connect()).status, "connected");
 
     browser.navigate("https://ordinary.example/");
     browser.handlers.updated(4, { url: "https://ordinary.example/" });
@@ -184,7 +230,7 @@ test("the worker records ordinary websites and redirects the active tab when its
 test("reconnecting after restart removes old rules even when only packaged rules are needed", async () => {
     const policy = { targets: [], restriction: "curfew", blocked: ["blocked.example"] };
     const browser = fakeBrowser(policy);
-    assert.equal((await browser.connect()).connected, true);
+    assert.equal((await browser.connect()).status, "connected");
     assert(browser.rules().some(rule => rule.id === 1001));
 
     policy.restriction = null;
@@ -192,10 +238,76 @@ test("reconnecting after restart removes old rules even when only packaged rules
     browser.restart();
     await browser.settle();
     assert(browser.rules().some(rule => rule.id === 1000));
-    assert.equal((await browser.connect()).connected, true);
+    assert.equal((await browser.connect()).status, "connected");
     assert(browser.rules().every(rule => rule.id < 200));
 });
 
+test("restart and expired authorization preserve active deadlines, permanent blocks and the recovery origin", async () => {
+    const policy = {
+        targets: [], blocked: ["blocked.example"], ask: ["ask.example"],
+        restriction: "curfew", daily_remaining: 0, expired: ["expired.example"],
+        curfew_end_ms: 4_000, usage_day_end_ms: 6_000,
+    };
+    const browser = fakeBrowser(policy);
+    const blocked = id => browser.rules().some(rule => rule.id === id);
+    const alarm = async () => {
+        browser.handlers.alarm({ name: "mmt-web-usage" });
+        await browser.settle();
+    };
+    assert.equal((await browser.connect()).status, "connected");
+    assert(blocked(1001) && blocked(1002) && blocked(3000));
+
+    browser.setPolicyStatus(503);
+    await alarm();
+    assert(browser.tracking());
+    assert(blocked(1001) && blocked(1002) && blocked(3000));
+
+    browser.setPolicyStatus(401);
+    await alarm();
+    assert.equal(browser.tracking(), undefined);
+    browser.restart();
+    await browser.settle();
+    assert(blocked(1001) && blocked(1002) && blocked(3000));
+    const recovery = await browser.message({ type: "blocked-page" }, {
+        url: extensionOrigin + "blocked.html?kind=daily&host=example.org"
+    });
+    assert.equal(recovery.origin, origin);
+    assert.equal(recovery.used_seconds, undefined);
+
+    browser.advance(3500);
+    await alarm();
+    assert(!blocked(1001) && blocked(1002) && blocked(3000));
+    browser.advance(1500);
+    await alarm();
+    assert(!blocked(1001) && !blocked(1002) && !blocked(3000));
+    assert(blocked(1000) && blocked(2000));
+});
+
+test("the dashboard bridge reports pending and then the actual connection result", async () => {
+    const handlers = {};
+    const events = [];
+    let resolveConnection;
+    const context = {
+        window: {
+            addEventListener: (name, callback) => { handlers[name] = callback; },
+            dispatchEvent: event => { events.push(event); },
+        },
+        document: { documentElement: { dataset: { mmtDashboard: "child" } } },
+        chrome: { runtime: { sendMessage: () => new Promise(resolve => { resolveConnection = resolve; }) } },
+        CustomEvent: class {
+            constructor(type, { detail }) { Object.assign(this, { type, detail }); }
+        },
+    };
+    vm.runInNewContext(readFileSync(path.join(folder, "connect.js"), "utf8"), context);
+    const connection = handlers["mmt-web-connect"]({ detail: { requestId: 42, token } });
+    assert.equal(events[0].type, "mmt-web-connect-result");
+    assert.equal(events[0].detail.requestId, 42);
+    assert.equal(events[0].detail.status, "pending");
+    resolveConnection({ status: "connected" });
+    await connection;
+    assert.equal(events[1].detail.status, "connected");
+    assert(!JSON.stringify(events).includes(token));
+});
 
 test("only the foreground tab is counted across connection renewals, blur and lock", async () => {
     const browser = fakeBrowser({ targets: [], track_unrestricted: true });

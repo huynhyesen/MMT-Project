@@ -32,7 +32,7 @@ from .services.formatters import (
 )
 
 from .services.curfew import (
-    current_curfew, curfew_clock, household_timezone, store_curfew, usage_day_start
+    current_curfew, curfew_clock, curfew_end_ms, household_timezone, store_curfew, usage_day_start
 )
 from .services.realtime import manager
 from agent.ai_filter.text_analyzer import AITextAnalyzer
@@ -55,104 +55,6 @@ def seed_new_rule_table(table, connection, **_):
 
 
 models.Base.metadata.create_all(bind=database.engine)
-
-def auto_migrate_db():
-    """Bổ sung các cột còn thiếu trong SQLite mà không làm mất dữ liệu."""
-    import sqlite3
-
-    conn = sqlite3.connect(database.DB_PATH)
-
-    try:
-        cursor = conn.cursor()
-
-        # Migration cho bảng devices.
-        cursor.execute("PRAGMA table_info(devices)")
-        existing_device_cols = {row[1] for row in cursor.fetchall()}
-
-        if existing_device_cols:
-            device_columns = {
-                "user_id": "VARCHAR(50)",
-                "device_hwid": "VARCHAR(100)",
-                "pairing_code": "VARCHAR(20)",
-                "pairing_expires_at": "DATETIME",
-                "pairing_token": "VARCHAR(100)",
-                "is_paired": "BOOLEAN DEFAULT 0",
-                "child_profile_id": "INTEGER",
-                "platform": "VARCHAR(50) DEFAULT 'Linux'",
-                "ip_address": "VARCHAR(50)",
-                "anti_tamper_active": "BOOLEAN DEFAULT 1",
-                "content_filter_active": "BOOLEAN DEFAULT 1",
-                "last_seen": "DATETIME",
-                "created_at": "DATETIME DEFAULT CURRENT_TIMESTAMP",
-            }
-
-            for column_name, column_type in device_columns.items():
-                if column_name not in existing_device_cols:
-                    cursor.execute(
-                        f"ALTER TABLE devices ADD COLUMN {column_name} {column_type}"
-                    )
-                    logging.info(
-                        "Database migration: added devices.%s",
-                        column_name,
-                    )
-
-        # Migration cho bảng alert_logs (nếu bảng đã tồn tại).
-        cursor.execute("PRAGMA table_info(alert_logs)")
-        existing_alert_cols = {row[1] for row in cursor.fetchall()}
-
-        if existing_alert_cols and "category" not in existing_alert_cols:
-            cursor.execute(
-                "ALTER TABLE alert_logs "
-                "ADD COLUMN category VARCHAR(50) "
-                "DEFAULT 'UNAPPROVED_ACCESS'"
-            )
-            logging.info("Database migration: added alert_logs.category")
-
-        if "device_id" not in existing_alert_cols:
-            cursor.execute("ALTER TABLE alert_logs ADD COLUMN device_id VARCHAR REFERENCES devices(id)")
-        if "attempt_count" not in existing_alert_cols:
-            cursor.execute("ALTER TABLE alert_logs ADD COLUMN attempt_count INTEGER NOT NULL DEFAULT 1")
-
-        for table in ("minimal_telemetry_logs", "child_requests"):
-            columns = {row[1] for row in cursor.execute(f"PRAGMA table_info({table})")}
-            if "device_id" not in columns:
-                cursor.execute(f"ALTER TABLE {table} ADD COLUMN device_id VARCHAR REFERENCES devices(id)")
-            cursor.execute(f"CREATE INDEX IF NOT EXISTS ix_{table}_device_id ON {table}(device_id)")
-
-        # Keep the paired device first when upgrading a database with duplicate assignments.
-        cursor.execute("""
-            UPDATE devices
-            SET child_profile_id = NULL, is_paired = 0, status = 'OFFLINE',
-                pairing_code = NULL, pairing_expires_at = NULL, pairing_token = NULL,
-                device_hwid = NULL
-            WHERE id IN (
-                SELECT id FROM (
-                    SELECT id, ROW_NUMBER() OVER (
-                        PARTITION BY child_profile_id
-                        ORDER BY is_paired DESC, last_seen DESC, created_at DESC, id
-                    ) AS position FROM devices WHERE child_profile_id IS NOT NULL
-                ) WHERE position > 1
-            )
-        """)
-        cursor.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_devices_child_profile ON devices(child_profile_id)")
-        for child_id, pin in cursor.execute("SELECT id, pin FROM child_profiles").fetchall():
-            if pin and not security.is_pin_hash(pin):
-                cursor.execute("UPDATE child_profiles SET pin = ? WHERE id = ?", (security.hash_pin(pin), child_id))
-
-        conn.commit()
-
-    except sqlite3.Error:
-        conn.rollback()
-        logging.exception(
-            "Database migration failed for %s",
-            database.DB_PATH,
-        )
-        raise
-
-    finally:
-        conn.close()
-
-auto_migrate_db()
 
 # Kích hoạt dịch vụ tự động nhận diện trên mạng Wi-Fi (UDP LAN Discovery)
 try:
@@ -527,11 +429,23 @@ def api_content_check(req: schemas.ContentFilterAnalysisRequest):
 # ==========================================
 # 1. THIẾT LẬP LẦN ĐẦU (ONBOARDING SETUP)
 # ==========================================
+DEFAULT_DAILY_LIMIT = 120
+
+
+def household_time_limit(db, category):
+    return db.query(models.TimeLimit).filter_by(category=category, device_id=None).first()
+
+
+def household_daily_limit(db):
+    limit = household_time_limit(db, "OVERALL")
+    return limit.daily_limit_minutes if limit and limit.daily_limit_minutes else DEFAULT_DAILY_LIMIT
+
+
 @app.get("/onboarding/config")
 def get_onboarding_config(db: Session = Depends(database.get_db)):
     """Lấy cấu hình quy chuẩn gốc."""
-    learn_limit = db.query(models.TimeLimit).filter(models.TimeLimit.category == "LEARNING").first()
-    ent_limit = db.query(models.TimeLimit).filter(models.TimeLimit.category == "ENTERTAINMENT").first()
+    learn_limit = household_time_limit(db, "LEARNING")
+    ent_limit = household_time_limit(db, "ENTERTAINMENT")
     
     curfew = current_curfew(db)
     rules = db.query(models.AppWebRule).all()
@@ -539,61 +453,64 @@ def get_onboarding_config(db: Session = Depends(database.get_db)):
     blocked = [r.target_value for r in rules if r.action == "BLOCK"]
 
     return {
+        "daily_limit_minutes": household_daily_limit(db),
         "learning_limit_minutes": learn_limit.daily_limit_minutes if learn_limit else 180,
         "entertainment_limit_minutes": ent_limit.daily_limit_minutes if ent_limit else 45,
         "bedtime": curfew.bedtime,
         "wakeup_time": curfew.wakeup_time,
         "allowed_sites": allowed or [],
-        "blocked_sites": blocked or ["youtube.com", "facebook.com", "discord.com", "tiktok.com"]
+        "blocked_sites": blocked,
     }
+
+
+def onboarding_rule_target(value):
+    host = normalize_host(value)
+    if "://" in value or (host and not host.endswith((".exe", ".bin"))):
+        return "WEBSITE", host
+    name = value.replace("\\", "/").rsplit("/", 1)[-1]
+    return "APP", extract_target_name(name)
+
 
 @app.post("/onboarding/setup")
 async def save_onboarding_setup(config: schemas.OnboardingSetupRequest, db: Session = Depends(database.get_db)):
     """Lưu cấu hình quy chuẩn gốc từ Onboarding Setup Wizard."""
-    # Cập nhật hoặc tạo TimeLimit
-    learn_limit = db.query(models.TimeLimit).filter(models.TimeLimit.category == "LEARNING").first()
-    if not learn_limit:
-        learn_limit = models.TimeLimit(
-            category="LEARNING", 
-            daily_limit_minutes=config.learning_limit_minutes, 
-            bedtime=config.bedtime,
-            wakeup_time=config.wakeup_time or "06:00"
-        )
-        db.add(learn_limit)
-    else:
-        learn_limit.daily_limit_minutes = config.learning_limit_minutes
-        learn_limit.bedtime = config.bedtime
-        learn_limit.wakeup_time = config.wakeup_time or "06:00"
-
-    ent_limit = db.query(models.TimeLimit).filter(models.TimeLimit.category == "ENTERTAINMENT").first()
-    if not ent_limit:
-        ent_limit = models.TimeLimit(
-            category="ENTERTAINMENT", 
-            daily_limit_minutes=config.entertainment_limit_minutes, 
-            bedtime=config.bedtime,
-            wakeup_time=config.wakeup_time or "06:00"
-        )
-        db.add(ent_limit)
-    else:
-        ent_limit.daily_limit_minutes = config.entertainment_limit_minutes
-        ent_limit.bedtime = config.bedtime
-        ent_limit.wakeup_time = config.wakeup_time or "06:00"
+    daily_limit = config.daily_limit_minutes
+    if daily_limit is None and "learning_limit_minutes" in config.model_fields_set:
+        daily_limit = config.learning_limit_minutes or None
+    for category, minutes in (
+        ("LEARNING", config.learning_limit_minutes),
+        ("ENTERTAINMENT", config.entertainment_limit_minutes),
+        ("OVERALL", daily_limit),
+    ):
+        if minutes is None:
+            continue
+        record = household_time_limit(db, category)
+        if record is None:
+            record = models.TimeLimit(category=category)
+            db.add(record)
+        record.daily_limit_minutes = minutes
+        record.bedtime = config.bedtime
+        record.wakeup_time = config.wakeup_time
+    if daily_limit is not None:
+        db.query(models.ChildProfile).update({models.ChildProfile.daily_limit_minutes: daily_limit})
 
     # Xóa và nạp lại quy tắc Web & App
     db.query(models.AppWebRule).delete()
     db.query(models.DeviceRuleLimit).delete()
     db.query(models.DailyApproval).filter(models.DailyApproval.rule_type != "DAILY").delete()
-    for site in config.allowed_sites:
-        clean = extract_target_name(site)
-        if clean:
-            r_type = "WEBSITE" if "." in clean else "APP"
-            db.add(models.AppWebRule(rule_type=r_type, target_value=clean, action="ALLOW", time_limit_minutes=config.learning_limit_minutes, used_minutes=0))
-
-    for site in config.blocked_sites:
-        clean = extract_target_name(site)
-        if clean:
-            r_type = "WEBSITE" if "." in clean else "APP"
-            db.add(models.AppWebRule(rule_type=r_type, target_value=clean, action="BLOCK", time_limit_minutes=config.entertainment_limit_minutes, used_minutes=0))
+    rules = {}
+    for action, targets, limit in (
+        ("ALLOW", config.allowed_sites, config.learning_limit_minutes),
+        ("BLOCK", config.blocked_sites, config.entertainment_limit_minutes),
+    ):
+        for value in targets:
+            rule_type, target = onboarding_rule_target(value)
+            if not target:
+                continue
+            rules[(rule_type, rule_target_key(rule_type, target))] = models.AppWebRule(
+                rule_type=rule_type, target_value=target, action=action, time_limit_minutes=limit,
+            )
+    db.add_all(rules.values())
 
     store_curfew(db, config.bedtime, config.wakeup_time)
     db.commit()
@@ -628,7 +545,7 @@ def approval_day(db):
 def daily_limit_for_device(db, device, profile=None, *, day=None):
     if profile is None and device:
         profile = db.get(models.ChildProfile, device.child_profile_id)
-    base = (profile.daily_limit_minutes or 120) if profile else 120
+    base = profile.daily_limit_minutes if profile and profile.daily_limit_minutes else household_daily_limit(db)
     grant = db.get(models.DailyApproval, (device.id, day or approval_day(db), "DAILY", "")) if device else None
     return base + grant.minutes if grant else base
 
@@ -736,6 +653,7 @@ def browser_web_policy(db, device):
         "usage_day": day.isoformat(),
         "usage_day_start_ms": int(starts_at.timestamp() * 1000),
         "usage_day_end_ms": int(ends_at.timestamp() * 1000),
+        "curfew_end_ms": curfew_end_ms(curfew),
         "targets": [], "blocked": [], "ask": [], "expired": [],
         "remaining": {}, "expired_usage": {}, "track_unrestricted": True, "adult": sorted(additional_adult_hosts()),
         "classified": sorted(set().union(*WEB_CATEGORIES.values())),
@@ -1072,11 +990,23 @@ async def create_child_request(req: schemas.ChildRequestCreate, request: Request
     clean_target = normalize_host(req.target_detail) if is_web_request else extract_target_name(req.target_detail or "")
     if is_web_request and (not clean_target or is_adult_host(clean_target)):
         raise HTTPException(422, "Tên miền không hợp lệ hoặc thuộc nhóm nội dung 18+ bị chặn.")
+    if req.request_type != "TIME_EXTENSION" and not clean_target:
+        raise HTTPException(422, "Vui lòng cung cấp địa chỉ web hoặc tên ứng dụng.")
+
+    minutes = req.requested_minutes or 30
+    if req.request_type == "TIME_EXTENSION":
+        if "requested_minutes" not in req.model_fields_set:
+            # Older clients sent only the duration label. Normalize it before saving.
+            match = re.search(r"thêm\s+([0-9]{1,4})\s*phút", clean_target)
+            if match:
+                minutes = min(1440, max(1, int(match[1])))
+        clean_target = f"Xin thêm {minutes} phút"
+
     tags_info = []
     if req.category:
         tags_info.append(f"Nhãn: {req.category}")
-    if req.requested_minutes and req.requested_minutes > 0:
-        tags_info.append(f"Xin: {req.requested_minutes} phút")
+    if req.request_type != "TIME_EXTENSION":
+        tags_info.append(f"Xin: {minutes} phút")
     
     detail = clean_target
     if tags_info:
@@ -1087,6 +1017,7 @@ async def create_child_request(req: schemas.ChildRequestCreate, request: Request
         device_id=device.id if device else None,
         request_type=req.request_type,
         target_detail=detail,
+        requested_minutes=minutes,
         reason_from_child=req.reason_from_child,
         status="PENDING",
         parent_feedback=None
@@ -1103,6 +1034,7 @@ async def create_child_request(req: schemas.ChildRequestCreate, request: Request
             "request_type": db_req.request_type,
             "target_detail": db_req.target_detail,
             "clean_target": clean_target,
+            "requested_minutes": db_req.requested_minutes,
             "reason_from_child": db_req.reason_from_child,
             "category": req.category,
             "status": db_req.status,
@@ -1145,8 +1077,7 @@ async def update_child_request(
         req.parent_feedback = action.parent_feedback
 
     clean_target = extract_target_name(req.target_detail)
-    match = re.search(r"(?:Xin:\s*|thêm\s+)([0-9]{1,4})\s*phút", req.target_detail or "")
-    limit_mins = min(1440, max(1, int(match[1]))) if match else 30
+    limit_mins = req.requested_minutes
     device = db.get(models.Device, req.device_id) if req.device_id else None
     if action.status == "APPROVED":
         if not device:
@@ -1459,6 +1390,9 @@ async def reset_all_system(db: Session = Depends(database.get_db)):
     db.query(models.DailyApproval).delete()
     db.add_all(models.AppWebRule(**rule) for rule in default_rules())
     db.query(models.ChildRequest).delete()
+    db.query(models.CurfewSchedule).delete()
+    db.query(models.TimeLimit).delete()
+    db.query(models.ChildProfile).update({models.ChildProfile.daily_limit_minutes: DEFAULT_DAILY_LIMIT})
     db.commit()
 
     await manager.broadcast_json({
@@ -1647,7 +1581,10 @@ async def create_child(child: schemas.ChildProfileCreate, db: Session = Depends(
         raise HTTPException(422, "Tên trẻ và tên máy không được để trống.")
     profile = models.ChildProfile(
         name=name, avatar=child.avatar or "🧒", age=child.age,
-        pin=security.hash_pin(child.pin), daily_limit_minutes=child.daily_limit_minutes,
+        pin=security.hash_pin(child.pin),
+        daily_limit_minutes=(
+            child.daily_limit_minutes if "daily_limit_minutes" in child.model_fields_set else household_daily_limit(db)
+        ),
     )
     try:
         db.add(profile)

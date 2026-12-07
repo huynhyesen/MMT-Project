@@ -8,11 +8,36 @@ title MMT Parental Control - Client Agent May Con
 :: ========================================================
 cd /d "%~dp0"
 
-net session >nul 2>&1
-if %errorlevel% neq 0 (
-    echo [*] Đang yêu cầu quyền Quản trị viên ^(Administrator^) để quản lý hệ thống và file hosts...
-    powershell -Command "Start-Process -FilePath '%~f0' -WorkingDirectory '%~dp0' -Verb RunAs"
-    exit /b
+set "MMT_AGENT_PAIR="
+set "MMT_AGENT_SERVER="
+:read_args
+if "%~1"=="" goto check_admin
+if /i "%~1"=="--pair" (
+    set "MMT_AGENT_PAIR=1"
+    shift
+    goto read_args
+)
+if /i "%~1"=="--server" (
+    if "%~2"=="" (
+        echo [LỖI] Thiếu địa chỉ sau --server.
+        exit /b 1
+    )
+    set "MMT_AGENT_SERVER=%~2"
+    shift
+    shift
+    goto read_args
+)
+echo Cách dùng: Chay_MayCon.bat [--pair] [--server ĐỊA_CHỈ]
+exit /b 1
+
+:check_admin
+powershell -NoProfile -Command "if ([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { exit 0 }; exit 1"
+if errorlevel 1 (
+    echo [*] Đang yêu cầu quyền quản trị để quản lý file hosts...
+    set "MMT_AGENT_SCRIPT=%~f0"
+    set "MMT_AGENT_DIR=%~dp0"
+    powershell -NoProfile -Command "$launch = @{FilePath=$env:MMT_AGENT_SCRIPT; WorkingDirectory=$env:MMT_AGENT_DIR; Verb='RunAs'; PassThru=$true}; $launchArgs=@(); if ($env:MMT_AGENT_PAIR) {$launchArgs+='--pair'}; if ($env:MMT_AGENT_SERVER) {$launchArgs+=@('--server',([string][char]34 + $env:MMT_AGENT_SERVER + [char]34))}; if ($launchArgs.Count) {$launch.ArgumentList=$launchArgs}; try {$process = Start-Process @launch -Wait -ErrorAction Stop; exit $process.ExitCode} catch {exit 1}"
+    exit /b !errorlevel!
 )
 
 cls
@@ -79,60 +104,47 @@ if %errorlevel% neq 0 (
 )
 
 :: ========================================================
-:: 5. TỰ ĐỘNG DÒ TÌM TRẠM CHA MẸ TRONG MẠNG LAN
-:: ========================================================
-set "pserver="
-echo [*] Đang tự động dò tìm máy tính Cha Mẹ trong mạng Wi-Fi/LAN...
-
-for /f "usebackq delims=" %%i in (`python -c "import sys; sys.path.insert(0, 'agent'); from lan_discovery import discover_parent_server; res = discover_parent_server(timeout=2.5); print(res.strip() if res else '')" 2^>nul`) do (
-    set "pserver=%%i"
-)
-
-if defined pserver (
-    echo [OK] Đã tìm thấy Trạm Cha Mẹ: !pserver!
-) else (
-    echo [!] Không tìm thấy Trạm Cha Mẹ tự động qua LAN.
-    set /p "input_server=Nhập địa chỉ Server Cha Mẹ (Nhấn Enter để dùng mặc định http://127.0.0.1:8008): "
-    if "!input_server!"=="" (
-        set "pserver=http://127.0.0.1:8008"
-    ) else (
-        set "pserver=!input_server!"
-    )
-    echo [*] Sử dụng địa chỉ Server: !pserver!
-)
-
-:: ========================================================
-:: 6. GHÉP NỐI THIẾT BỊ HOẶC KHỞI CHẠY AGENT
-:: ========================================================
-set "pair_needed="
+:: 5. Dùng địa chỉ đã lưu cho máy đã ghép nối, trừ khi người dùng chỉ định --server.
+set "pserver=!MMT_AGENT_SERVER!"
+set "pair_needed=!MMT_AGENT_PAIR!"
 if not exist "agent\config.local.json" set "pair_needed=1"
-if /i "%~1"=="--pair" set "pair_needed=1"
-if defined pair_needed (
-    echo.
-    echo [*] Thiết bị chưa ghép nối với máy Cha Mẹ.
-    set "pcode="
-    set /p "pcode=Nhập mã ghép nối từ Cha Mẹ: "
-    if "!pcode!"=="" (
-        echo [!] Mã ghép nối không được để trống!
-        exit /b 1
-    )
-    echo [*] Đang tiến hành ghép nối thiết bị với máy chủ Cha Mẹ...
-    python "agent\agent_main.py" --pair-code "!pcode!" --server "!pserver!"
-) else (
-    echo.
-    echo [*] Đang khởi chạy Trợ lý An toàn...
+if not defined pair_needed goto run_agent
+if defined pserver goto read_pairing_code
+
+echo [*] Đang tự động dò tìm máy chủ phụ huynh trong mạng LAN...
+set "default_server=http://127.0.0.1:8008"
+for /f "usebackq delims=" %%i in (`python -c "from agent.lan_discovery import discover_parent_server; print(discover_parent_server(timeout=2.5) or '')" 2^>nul`) do (
+    set "default_server=%%i"
+)
+set /p "pserver=Địa chỉ máy chủ phụ huynh [!default_server!]: "
+if not defined pserver set "pserver=!default_server!"
+
+:read_pairing_code
+set "pcode="
+set /p "pcode=Nhập mã ghép nối từ Cha Mẹ: "
+if not defined pcode (
+    echo [LỖI] Mã ghép nối không được để trống.
+    exit /b 1
+)
+python "agent\agent_main.py" --pair-code "!pcode!" --server "!pserver!"
+goto cleanup
+
+:run_agent
+echo [*] Đang khởi chạy Trợ lý An toàn...
+if defined pserver (
     python "agent\agent_main.py" --server "!pserver!"
+) else (
+    python "agent\agent_main.py"
 )
 
-:: ========================================================
-:: 7. DỌN DẸP FILE HOSTS KHI TẮT APP
-:: ========================================================
-echo.
-echo [*] Đang gỡ bỏ danh sách chặn trên file hosts và làm mới DNS...
-python -c "import sys; sys.path.insert(0, 'agent'); from blocker import unblock_all_websites; unblock_all_websites()" >nul 2>&1
-ipconfig /flushdns >nul 2>&1
-echo [OK] Đã hoàn tất dọn dẹp và trả lại trạng thái mạng ban đầu!
-
-echo.
+:cleanup
+set "agent_status=%errorlevel%"
+python -c "from agent.blocker import unblock_all_websites; raise SystemExit(0 if unblock_all_websites() else 1)"
+if errorlevel 1 (
+    echo [LỖI] Chưa gỡ được mục MMT trong file hosts.
+    if "!agent_status!"=="0" set "agent_status=1"
+) else (
+    ipconfig /flushdns >nul 2>&1
+)
 pause
-endlocal
+exit /b %agent_status%

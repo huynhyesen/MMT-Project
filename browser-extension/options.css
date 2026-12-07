@@ -1,0 +1,17 @@
+label {
+    display: block;
+    font-weight: 700;
+}
+
+input {
+    width: 100%;
+    margin-top: 4px;
+    padding: 9px 12px;
+    border: 1px solid #cad5e2;
+    border-radius: 8px;
+    font: inherit;
+}
+
+#status:empty {
+    display: none;
+}

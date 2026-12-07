@@ -210,6 +210,7 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
                 ws.onopen = () => {
                     wsBadge.className = "inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800";
                     wsBadge.innerHTML = '<span class="w-2 h-2 mr-1.5 rounded-full bg-emerald-500"></span> Trực tuyến';
+                    fetchChildRequests();
                 };
 
                 ws.onmessage = (event) => {
@@ -303,7 +304,9 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
                 fetchAllowedRules();
                 fetchUsageStats();
                 fetchChildRequests();
-            } else if (type === "USAGE_RESET" || type === "RULES_RESET" || type === "FULL_RESET" || type === "LIMIT_UPDATED") {
+            } else if (type === "REQUESTS_RESET") {
+                fetchChildRequests();
+            } else if (["USAGE_RESET", "RULES_RESET", "FULL_RESET", "LIMIT_UPDATED", "ONBOARDING_UPDATED"].includes(type)) {
                 showToast("⚙️ Dữ liệu hệ thống vừa được cập nhật!", "blue");
                 countdownSeconds = -1;
                 fetchAllowedRules();
@@ -430,11 +433,12 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
             };
 
             try {
-                const res = await fetch(`${API_BASE}/requests/`, {
+                const res = await childFetch("/requests/", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify(payload)
                 });
+                if (res.status === 401) return;
                 if (res.ok) {
                     showToast(`Đã gửi yêu cầu xin thêm ${selectedMinutes} phút tới Cha Mẹ! 🚀`, "blue");
                     document.getElementById("time-reason").value = "";
@@ -469,11 +473,12 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
             };
 
             try {
-                const res = await fetch(`${API_BASE}/requests/`, {
+                const res = await childFetch("/requests/", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify(payload)
                 });
+                if (res.status === 401) return;
                 if (res.ok) {
                     showToast(`Đã gửi yêu cầu xin mở "${target}" tới Cha Mẹ! 📨`, "emerald");
                     document.getElementById("unlock-target").value = "";
@@ -495,7 +500,7 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
 
         async function fetchAllowedRules() {
             try {
-                const res = await fetch(`${API_BASE}/rules/`);
+                const res = await childFetch("/rules/");
                 if (!res.ok) return;
                 const rules = await res.json();
                 const container = document.getElementById("allowed-list");
@@ -551,25 +556,64 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
             }
         }
 
-        async function connectWebTracking() {
+        let webTrackingAttempt = null;
+        let webTrackingRequestId = 0;
+        const webTrackingMessages = {
+            pending: "Đang kết nối với tiện ích MMT…",
+            connected: "Tiện ích MMT đang lọc web và đếm giờ trong hồ sơ trình duyệt này.",
+            unconfigured: "Mở tùy chọn của tiện ích MMT để xác nhận địa chỉ máy chủ phụ huynh.",
+            "origin-mismatch": "Địa chỉ máy chủ đã thay đổi. Nhờ phụ huynh cập nhật địa chỉ trong tùy chọn của tiện ích MMT.",
+            "session-expired": "Phiên theo dõi web đã hết hạn. Đang thử kết nối lại.",
+            unavailable: "Chưa kết nối được tiện ích MMT. Dashboard sẽ tự thử lại.",
+            "not-detected": "Cài hoặc bật tiện ích MMT trên Chrome hoặc Edge để lọc web và đếm giờ.",
+        };
+
+        function showWebTrackingStatus(state) {
             const status = document.getElementById("web-tracking-status");
+            status.textContent = webTrackingMessages[state];
+            status.classList.remove("hidden");
+        }
+
+        function finishWebTracking(attempt, state) {
+            if (webTrackingAttempt !== attempt) return;
+            clearTimeout(attempt.timeout);
+            webTrackingAttempt = null;
+            showWebTrackingStatus(state);
+        }
+
+        window.addEventListener("mmt-web-connect-result", event => {
+            const attempt = webTrackingAttempt;
+            const result = event.detail;
+            if (!attempt || result?.requestId !== attempt.id) return;
+            if (result.status === "pending") {
+                attempt.received = true;
+            } else {
+                finishWebTracking(attempt, Object.hasOwn(webTrackingMessages, result.status) ? result.status : "unavailable");
+            }
+        });
+
+        async function connectWebTracking() {
+            if (!currentChild || webTrackingAttempt) return;
+            const attempt = { id: ++webTrackingRequestId, received: false };
+            webTrackingAttempt = attempt;
+            if (!document.getElementById("web-tracking-status").textContent) showWebTrackingStatus("pending");
             try {
-                const response = await fetch(`${API_BASE}/web-tracking/session`);
+                const response = await childFetch("/web-tracking/session", { signal: AbortSignal.timeout(10000) });
                 if (!response.ok) {
-                    status.textContent = "Chưa kết nối được tiện ích. Mở lại Góc Của Con từ Agent và đăng nhập PIN.";
-                    status.classList.remove("hidden");
+                    finishWebTracking(attempt, "unavailable");
                     return;
                 }
-                window.dispatchEvent(new CustomEvent("mmt-web-connect", { detail: await response.json() }));
-                setTimeout(() => {
-                    status.textContent = document.documentElement.dataset.mmtWebTracking === "connected"
-                        ? "Tiện ích MMT đang lọc web và đếm giờ trong hồ sơ trình duyệt này."
-                        : "Cài tiện ích MMT cho Chrome hoặc Edge để đếm thời gian và chặn trang 18+ trong trình duyệt.";
-                    status.classList.remove("hidden");
-                }, 800);
+                const { token } = await response.json();
+                if (webTrackingAttempt !== attempt) return;
+                window.dispatchEvent(new CustomEvent("mmt-web-connect", { detail: { token, requestId: attempt.id } }));
+                if (webTrackingAttempt !== attempt) return;
+                if (attempt.received) {
+                    attempt.timeout = setTimeout(() => finishWebTracking(attempt, "unavailable"), 30000);
+                } else {
+                    finishWebTracking(attempt, "not-detected");
+                }
             } catch {
-                status.textContent = "Chưa kết nối được bộ theo dõi web.";
-                status.classList.remove("hidden");
+                finishWebTracking(attempt, "unavailable");
             }
         }
 
@@ -591,11 +635,15 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
             }
             tab.opener = null;
             try {
-                const response = await fetch(`${API_BASE}/check-permission/`, {
+                const response = await childFetch("/check-permission/", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ target: address.hostname, rule_type: "WEBSITE" })
                 });
+                if (response.status === 401) {
+                    tab.close();
+                    return;
+                }
                 if (!response.ok) throw new Error("Không thể kiểm tra quyền truy cập.");
                 const result = await response.json();
                 if (!result.allowed) {
@@ -617,11 +665,12 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
 
         async function startApprovedAppSession(target) {
             try {
-                const response = await fetch(`${API_BASE}/check-permission/`, {
+                const response = await childFetch("/check-permission/", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ target, rule_type: "APP" })
                 });
+                if (response.status === 401) return;
                 if (!response.ok) throw new Error("Không thể kiểm tra quyền truy cập.");
                 const result = await response.json();
                 if (result.is_expired && result.time_limit_minutes) {
@@ -644,28 +693,59 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
         let currentChild = null;
         let pendingLoginChildId = null;
 
+        function requireChildLogin() {
+            if (!currentChild) return;
+            currentChild = null;
+            countdownSeconds = -1;
+            usageRequestId++;
+            clearTimeout(socketRetry);
+            if (ws) {
+                ws.onclose = null;
+                ws.onmessage = null;
+                ws.close();
+                ws = null;
+            }
+            clearTimeout(webTrackingAttempt?.timeout);
+            webTrackingAttempt = null;
+            document.getElementById("child-dashboard-content").classList.add("hidden");
+            document.getElementById("child-avatar").textContent = "🧒";
+            document.getElementById("child-name").textContent = "Cần đăng nhập";
+            document.getElementById("nav-pending-badge").classList.add("hidden");
+            openChildLoginModal(true);
+        }
+
+        async function childFetch(path, options) {
+            const response = await fetch(`${API_BASE}${path}`, options);
+            if (response.status === 401) requireChildLogin();
+            return response;
+        }
+
         async function fetchActiveChild() {
             try {
-                const res = await fetch(`${API_BASE}/children/active`);
+                const res = await childFetch("/children/active");
                 if (res.ok) {
-                    currentChild = await res.json();
-                    if (currentChild && currentChild.name) {
-                        document.getElementById("child-avatar").textContent = currentChild.avatar || "🧒";
-                        document.getElementById("child-name").textContent = currentChild.name;
-                    } else {
-                        document.getElementById("child-avatar").textContent = "🧒";
-                        document.getElementById("child-name").textContent = "Chưa có hồ sơ";
+                    const profile = await res.json();
+                    if (!profile) {
+                        requireChildLogin();
+                        return;
                     }
+                    currentChild = profile;
+                    document.getElementById("child-avatar").textContent = profile.avatar || "🧒";
+                    document.getElementById("child-name").textContent = profile.name;
                 }
             } catch (e) {}
         }
 
-        async function openChildLoginModal() {
+        async function openChildLoginModal(expired = false) {
             const list = document.getElementById("child-login-list");
             const box = document.getElementById("pin-login-box");
             box.classList.add("hidden");
             pendingLoginChildId = null;
             document.getElementById("childPinInput").value = "";
+            document.getElementById("child-login-close").classList.toggle("hidden", !currentChild);
+            document.getElementById("child-login-instructions").textContent = expired
+                ? "Phiên đăng nhập đã hết hạn. Nhập lại mã PIN để tiếp tục."
+                : "Nhập mã PIN của hồ sơ đã ghép nối với máy này.";
             document.getElementById("child-login-modal").classList.remove("hidden");
             list.textContent = "Đang tải hồ sơ…";
             try {
@@ -686,6 +766,7 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
         }
 
         function closeChildLoginModal() {
+            if (!currentChild) return;
             document.getElementById("child-login-modal").classList.add("hidden");
         }
 
@@ -703,17 +784,7 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
                     body: JSON.stringify({ child_id: childId, pin: pin })
                 });
                 if (res.ok) {
-                    const data = await res.json();
-                    closeChildLoginModal();
-                    showToast(`🎉 ${data.message}`, "emerald");
-                    countdownSeconds = -1;
-                    await fetchActiveChild();
-                    openBrowserRequest();
-                    initWebSocket();
-                    connectWebTracking();
-                    fetchAllowedRules();
-                    fetchChildRequests();
-                    fetchUsageStats();
+                    location.reload();
                 } else {
                     const err = await res.json();
                     alert(err.detail || "Mã PIN không chính xác!");
@@ -847,7 +918,7 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
         async function fetchUsageStats() {
             const requestId = ++usageRequestId;
             try {
-                const res = await fetch(`${API_BASE}/usage-stats/`, { cache: "no-store" });
+                const res = await childFetch("/usage-stats/", { cache: "no-store" });
                 if (!res.ok) return;
                 const data = await res.json();
                 if (requestId !== usageRequestId) return;
@@ -975,7 +1046,7 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
         // --- TẢI LỊCH SỬ YÊU CẦU & PHẢN HỒI ---
         async function fetchChildRequests() {
             try {
-                const res = await fetch(`${API_BASE}/requests/`);
+                const res = await childFetch("/requests/");
                 if (!res.ok) return;
                 const requests = await res.json();
                 const container = document.getElementById("requests-history-list");
@@ -1039,23 +1110,26 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
             document.getElementById("unlock-type").addEventListener("change", updateUnlockRequestLabel);
             showBackendAddress();
             await fetchActiveChild();
-            initWebSocket();
-            if (!currentChild) openChildLoginModal();
-            else {
-                openBrowserRequest();
-                connectWebTracking();
+            if (!currentChild) {
+                openChildLoginModal();
+                return;
             }
+            document.getElementById("child-dashboard-content").classList.remove("hidden");
+            openBrowserRequest();
+            initWebSocket();
+            connectWebTracking();
             fetchAllowedRules();
             fetchUsageStats();
             fetchChildRequests();
 
             document.addEventListener("visibilitychange", () => {
-                if (!document.hidden) fetchUsageStats();
+                if (!document.hidden && currentChild) fetchUsageStats();
             });
 
             // Định kỳ cập nhật dữ liệu ngầm mỗi 10 giây
             setInterval(() => {
-                if (currentChild) connectWebTracking();
+                if (!currentChild) return;
+                connectWebTracking();
                 fetchAllowedRules();
                 fetchUsageStats();
             }, 10000);

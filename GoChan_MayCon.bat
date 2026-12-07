@@ -1,37 +1,35 @@
 @echo off
-title MMT Parental Control - Go Chan May Con
+setlocal EnableDelayedExpansion
 chcp 65001 >nul
-cls
+title MMT Parental Control - Go Chan May Con
+cd /d "%~dp0" || exit /b 1
 
-echo ========================================================
-echo       MMT PARENTAL CONTROL - GỠ TOÀN BỘ CHẶN HOSTS
-echo ========================================================
-echo.
+powershell -NoProfile -Command "if ([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {exit 0}; exit 1"
+if errorlevel 1 (
+    echo [*] Đang yêu cầu quyền quản trị để sửa file hosts...
+    set "MMT_RECOVERY_SCRIPT=%~f0"
+    set "MMT_RECOVERY_DIR=%~dp0"
+    powershell -NoProfile -Command "try {$process = Start-Process -FilePath $env:MMT_RECOVERY_SCRIPT -WorkingDirectory $env:MMT_RECOVERY_DIR -Verb RunAs -Wait -PassThru -ErrorAction Stop; exit $process.ExitCode} catch {exit 1}"
+    exit /b !errorlevel!
+)
 
-where python >nul 2>nul
-if %errorlevel% neq 0 (
-    echo [LỖI] Không tìm thấy Python trên máy tính của bạn!
+set "PYTHON=python"
+if exist ".venv\Scripts\python.exe" set "PYTHON=.venv\Scripts\python.exe"
+"%PYTHON%" --version >nul 2>&1
+if errorlevel 1 (
+    echo [LỖI] Không tìm thấy Python.
     pause
     exit /b 1
 )
 
-if exist .venv\Scripts\activate.bat (
-    call .venv\Scripts\activate.bat
+echo [*] Đang xóa các mục MMT trong file hosts...
+"%PYTHON%" -c "from agent.blocker import unblock_all_websites; raise SystemExit(0 if unblock_all_websites() else 1)"
+if errorlevel 1 (
+    echo [LỖI] Chưa gỡ được mục MMT trong file hosts.
+    pause
+    exit /b 1
 )
-
-:: Cài psutil nếu chưa có (cần thiết cho blocker.py)
-python -c "import psutil" >nul 2>nul
-if %errorlevel% neq 0 (
-    echo [*] Đang cài đặt thư viện cần thiết...
-    pip install psutil
-)
-
-echo [*] Đang tiến hành xóa sạch toàn bộ quy tắc chặn trong file hosts...
-python -c "import sys; sys.path.insert(0, 'agent'); from blocker import unblock_all_websites; unblock_all_websites()"
-
-echo.
-echo ========================================================
-echo  ✅ ĐÃ KHÔI PHỤC TRẠNG THÁI MẠNG BÌNH THƯỜNG!
-echo ========================================================
-echo.
+ipconfig /flushdns >nul 2>&1
+echo [OK] Đã dọn các mục MMT trong file hosts.
 pause
+exit /b 0

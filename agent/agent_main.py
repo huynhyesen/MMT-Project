@@ -7,6 +7,7 @@ import os
 import atexit
 import signal
 import urllib.request
+from urllib.parse import urlsplit
 
 # Nạp các module thành phần cốt lõi của Agent
 from usage_queue import UsageQueue
@@ -42,10 +43,8 @@ def cleanup_agent():
         return
     _cleaned_up = True
     print("\n🧹 [DỌN DẸP] Đang tắt ứng dụng và dọn dẹp hệ thống máy con...")
-    try:
-        unblock_all_websites()
-    except Exception as e:
-        print(f"⚠️ [DỌN DẸP] Lỗi khi gỡ chặn hosts: {e}")
+    if not unblock_all_websites():
+        print("⚠️ [DỌN DẸP] Chưa gỡ được mục MMT trong file hosts.")
 
     try:
         hide_kiosk_lock()
@@ -57,9 +56,6 @@ def cleanup_agent():
     except Exception:
         pass
     print("✅ [DỌN DẸP] Đã hoàn tất dọn dẹp Agent.")
-
-# Đăng ký dọn dẹp khi tiến trình kết thúc
-atexit.register(cleanup_agent)
 
 def _sig_handler(signum, frame):
     cleanup_agent()
@@ -92,15 +88,29 @@ def resolve_backend_url():
     # 1. Nhận từ cờ dòng lệnh --server
     if "--server" in sys.argv:
         idx = sys.argv.index("--server")
-        if idx + 1 < len(sys.argv):
-            url = sys.argv[idx + 1].rstrip("/")
-            if not url.startswith("http"):
+        if idx + 1 < len(sys.argv) and not sys.argv[idx + 1].startswith("--"):
+            url = sys.argv[idx + 1].strip().rstrip("/")
+            if "://" not in url:
                 url = "http://" + url
-            return url
+            try:
+                endpoint = urlsplit(url)
+                if (
+                    endpoint.scheme in {"http", "https"} and endpoint.hostname
+                    and endpoint.username is None and endpoint.password is None
+                    and not endpoint.path and not endpoint.query and not endpoint.fragment
+                    and not any(character.isspace() for character in url)
+                ):
+                    endpoint.port  # Reject invalid or out-of-range ports.
+                    return url
+            except ValueError:
+                pass
+        raise SystemExit("Địa chỉ --server không hợp lệ. Dùng dạng http://192.168.1.10:8008.")
 
     # 2. Đọc từ cấu hình đã lưu sau khi ghép nối thành công (nếu là IP mạng ngoài hoặc LAN)
     cfg_url = DEVICE_CONFIG.get("backend_url")
-    if cfg_url and "127.0.0.1" not in cfg_url and "localhost" not in cfg_url:
+    if cfg_url and (DEVICE_CONFIG.get("device_credential") or (
+        "127.0.0.1" not in cfg_url and "localhost" not in cfg_url
+    )):
         return cfg_url.rstrip("/")
 
     # 3. Quét cổng cục bộ 127.0.0.1 (khi test trên cùng 1 máy tính)
@@ -126,7 +136,7 @@ def get_ws_url(http_url: str):
     return f"{ws_base}/ws/relay/{DEVICE_HWID}"
 
 BACKEND_HTTP = resolve_backend_url()
-URI = get_ws_url(BACKEND_HTTP)
+atexit.register(cleanup_agent)
 
 DEFAULT_BLOCKED_KEYWORDS = {"discord", "youtube", "facebook", "tiktok", "roblox"}
 BLOCKED_APPS = set()
@@ -316,10 +326,8 @@ async def check_bedtime_task(locks, usage_changed):
 
 async def main():
     try:
-        global DEVICE_CONFIG, BACKEND_HTTP
+        global DEVICE_CONFIG
         DEVICE_CONFIG = load_agent_config()
-        if DEVICE_CONFIG.get("backend_url"):
-            BACKEND_HTTP = DEVICE_CONFIG["backend_url"].rstrip("/")
         print(f"🚀 [AGENT] Trợ lý an toàn máy tính đã khởi động (HWID: {DEVICE_HWID})")
         
         if not DEVICE_CONFIG.get("device_credential"):
@@ -347,8 +355,8 @@ async def main():
 
 if __name__ == "__main__":
     if "--unblock-all" in sys.argv:
-        cleanup_agent()
-        sys.exit(0)
+        _cleaned_up = True
+        sys.exit(0 if unblock_all_websites() else 1)
 
     # Xử lý các cờ dòng lệnh
     if "--pair-code" in sys.argv:
@@ -361,7 +369,7 @@ if __name__ == "__main__":
     try:
         if "--supervisor" in sys.argv:
             # Khởi chạy dưới cơ chế chống tắt kép Anti-Tamper
-            supervisor = AntiTamperSupervisor(target_script=os.path.abspath(__file__))
+            supervisor = AntiTamperSupervisor(target_script=os.path.abspath(__file__), backend_url=BACKEND_HTTP)
             supervisor.run_forever()
         else:
             asyncio.run(main())

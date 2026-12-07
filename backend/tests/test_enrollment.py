@@ -863,3 +863,98 @@ def test_web_usage_from_previous_household_day_never_reduces_new_budget(parent_c
         assert child.post("/web-tracking/usage", headers=headers, json=new_batch).json()["recorded_seconds"] == 10
         assert child.get("/usage-stats/").json()["total_seconds"] == 10
         assert parent.delete(f"/children/{profile['id']}").status_code == 200
+
+
+def test_request_duration_comes_from_the_numeric_field(parent_credentials):
+    with (
+        TestClient(main.app, headers=basic(parent_credentials)) as parent,
+        TestClient(main.app) as agent,
+    ):
+        profile, _ = enroll(parent, agent, "Request duration", "mmt-request-duration")
+        assert agent.post("/requests/", json={
+            "request_type": "TIME_EXTENSION", "reason_from_child": None,
+        }).status_code == 422
+        for field in ("reason", "is_web"):
+            assert agent.post("/alerts/", json={"target_value": "test.exe", field: None}).status_code == 422
+        request = agent.post("/requests/", json={
+            "request_type": "TIME_EXTENSION", "target_detail": "Xin thêm 15 phút",
+            "category": "Bài tập", "requested_minutes": 45,
+        })
+        assert request.status_code == 201, request.text
+        row = request.json()
+        assert row["requested_minutes"] == 45
+        assert row["target_detail"] == "Xin thêm 45 phút [Nhãn: Bài tập]"
+        approved = parent.patch(f"/requests/{row['id']}", json={"status": "APPROVED"})
+        assert approved.status_code == 200, approved.text
+        assert agent.get("/usage-stats/").json()["daily_limit_minutes"] == profile["daily_limit_minutes"] + 45
+        assert parent.delete(f"/children/{profile['id']}").status_code == 200
+
+
+def test_onboarding_applies_daily_limit_and_full_reset_restores_defaults(parent_credentials):
+    with (
+        TestClient(main.app, headers=basic(parent_credentials)) as parent,
+        TestClient(main.app) as agent,
+    ):
+        profile, _ = enroll(parent, agent, "Onboarding", "mmt-onboarding")
+        assert parent.post("/curfew/", json={
+            "bedtime": "00:00", "wakeup_time": "00:00", "timezone": "UTC",
+        }).status_code == 200
+        saved = parent.post("/onboarding/setup", json={
+            "learning_limit_minutes": 25, "bedtime": "13:00", "wakeup_time": "13:00",
+            "allowed_sites": ["https://example.org/learning"], "blocked_sites": ["Notepad.EXE"],
+        })
+        assert saved.status_code == 200, saved.text
+        assert parent.get("/onboarding/config").json()["daily_limit_minutes"] == 25
+        assert agent.get("/usage-stats/").json()["daily_limit_minutes"] == 25
+        rules = {(rule["rule_type"], rule["target_value"]): rule for rule in agent.get("/rules/").json()}
+        assert rules["APP", "Notepad.EXE"]["action"] == "BLOCK"
+        assert rules["WEBSITE", "example.org"]["action"] == "ALLOW"
+        assert agent.post("/check-permission/", json={
+            "rule_type": "APP", "target": "notepad.exe",
+        }).json()["allowed"] is False
+        added = parent.post("/children/", json={"name": "Onboarding default", "pin": "2580"})
+        assert added.status_code == 201, added.text
+        assert added.json()["daily_limit_minutes"] == 25
+
+        assert parent.post("/reset/all").status_code == 200
+        curfew = parent.get("/curfew/").json()
+        assert (curfew["bedtime"], curfew["wakeup_time"], curfew["timezone"]) == (
+            "22:00", "06:00", "Asia/Ho_Chi_Minh",
+        )
+        assert parent.get("/onboarding/config").json()["daily_limit_minutes"] == 120
+        assert agent.get("/usage-stats/").json()["daily_limit_minutes"] == 120
+        assert parent.delete(f"/children/{profile['id']}").status_code == 200
+        assert parent.delete(f"/children/{added.json()['id']}").status_code == 200
+
+
+def test_browser_policy_reports_the_end_of_an_overnight_curfew(parent_credentials, monkeypatch):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from app.services import curfew
+
+    timezone = ZoneInfo("Asia/Ho_Chi_Minh")
+    instant = datetime(2026, 12, 7, 23, 15, tzinfo=timezone)
+    monkeypatch.setattr(curfew, "curfew_clock", lambda name: instant.astimezone(ZoneInfo(name)))
+    with (
+        TestClient(main.app, headers=basic(parent_credentials)) as parent,
+        TestClient(main.app) as agent,
+        TestClient(main.app) as child,
+    ):
+        assert parent.post("/curfew/", json={
+            "bedtime": "22:00", "wakeup_time": "06:00", "timezone": timezone.key,
+        }).status_code == 200
+        profile, credential = enroll(parent, agent, "Curfew end", "mmt-curfew-end")
+        device_id, secret = credential.split(".")
+        assert child.post("/children/login", headers={
+            "Authorization": f"Bearer {device_id}.{security.dashboard_key(secret)}",
+        }, json={"child_id": profile["id"], "pin": "2580"}).status_code == 200
+        policy = child.get("/web-tracking/session").json()
+        assert policy["restriction"] == "curfew"
+        wakeup = datetime(2026, 12, 8, 6, tzinfo=timezone)
+        assert policy["curfew_end_ms"] == int(wakeup.timestamp() * 1000)
+        instant = wakeup
+        policy = child.get("/web-tracking/session").json()
+        assert policy["restriction"] is None
+        assert policy["curfew_end_ms"] is None
+        assert parent.delete(f"/children/{profile['id']}").status_code == 200

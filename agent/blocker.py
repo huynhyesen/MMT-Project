@@ -1,6 +1,5 @@
 import platform
 import os
-import psutil
 
 # Cấu hình IP chuyển hướng cho cả IPv4 và IPv6
 REDIRECT_IP_V4 = "127.0.0.1"
@@ -79,6 +78,8 @@ def app_restriction(process, allowed, blocked, default_blocks, quotas):
 
 def kill_blocked_process(process_target: str):
     """Close instances of the selected executable by exact name."""
+    import psutil
+
     target = process_key(process_target)
     if not target or target in PROTECTED_PROCESSES or target.startswith("python"):
         return False

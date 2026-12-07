@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="vi">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Cấu hình máy chủ MMT</title>
+    <link rel="stylesheet" href="blocked.css">
+    <link rel="stylesheet" href="options.css">
+    <script src="options.js" defer></script>
+</head>
+<body>
+    <main class="card">
+        <h1>Cấu hình máy chủ MMT</h1>
+        <p>Phụ huynh nhập địa chỉ máy chủ hiển thị trong cửa sổ khởi động Backend, gồm giao thức và cổng.</p>
+        <form id="settings">
+            <label for="server">Địa chỉ máy chủ</label>
+            <input id="server" type="url" required placeholder="http://192.168.1.10:8008">
+            <div class="actions">
+                <button class="primary" type="submit">Lưu địa chỉ</button>
+            </div>
+            <p id="status" role="status"></p>
+        </form>
+    </main>
+</body>
+</html>

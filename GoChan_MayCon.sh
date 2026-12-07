@@ -4,26 +4,30 @@
 # ========================================================
 
 BASE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-cd "$BASE_DIR"
+cd "$BASE_DIR" || exit 1
 
-if [ -d ".venv" ]; then
-    source .venv/bin/activate
+if [ "$EUID" -ne 0 ]; then
+    echo "[*] Đang yêu cầu quyền quản trị để sửa file hosts..."
+    exec sudo bash "$BASE_DIR/GoChan_MayCon.sh"
 fi
 
-# Cài psutil nếu chưa có
-python3 -c "import psutil" 2>/dev/null
-if [ $? -ne 0 ]; then
-    echo "[*] Đang cài đặt thư viện cần thiết..."
-    pip install psutil
+PYTHON="$BASE_DIR/.venv/bin/python3"
+if [ ! -x "$PYTHON" ]; then
+    PYTHON=python3
+fi
+if ! command -v "$PYTHON" >/dev/null 2>&1; then
+    echo "[LỖI] Không tìm thấy Python 3."
+    exit 1
 fi
 
-echo "========================================================"
-echo "      MMT PARENTAL CONTROL - GỠ TOÀN BỘ CHẶN HOSTS"
-echo "========================================================"
-echo ""
-echo "[*] Đang tiến hành xóa sạch toàn bộ quy tắc chặn trong file hosts..."
-python3 -c "import sys; sys.path.insert(0, 'agent'); from blocker import unblock_all_websites; unblock_all_websites()"
-echo ""
-echo "========================================================"
-echo "  ✅ ĐÃ KHÔI PHỤC TRẠNG THÁI MẠNG BÌNH THƯỜNG!"
-echo "========================================================"
+echo "[*] Đang xóa các mục MMT trong file hosts..."
+if ! "$PYTHON" -c "from agent.blocker import unblock_all_websites; raise SystemExit(0 if unblock_all_websites() else 1)"; then
+    echo "[LỖI] Chưa gỡ được mục MMT trong file hosts."
+    exit 1
+fi
+if command -v resolvectl >/dev/null 2>&1; then
+    resolvectl flush-caches 2>/dev/null || true
+elif command -v systemd-resolve >/dev/null 2>&1; then
+    systemd-resolve --flush-caches 2>/dev/null || true
+fi
+echo "[OK] Đã dọn các mục MMT trong file hosts."
