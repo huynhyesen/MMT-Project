@@ -84,7 +84,8 @@ async function browserRules(policy, origin) {
 
 async function installPolicy(policy, origin) {
     const rules = await browserRules(policy, origin);
-    const desired = JSON.stringify(rules);
+    // Startup updates only the packaged rules. A connected policy must reconcile all rules.
+    const desired = JSON.stringify({ origin, rules });
     const { installedRules } = await chrome.storage.session.get("installedRules");
     if (desired === installedRules) return;
     const previous = await chrome.declarativeNetRequest.getDynamicRules();
@@ -95,18 +96,33 @@ async function installPolicy(policy, origin) {
     await chrome.storage.session.set({ installedRules: desired });
 }
 
-async function activePage() {
-    const activity = await chrome.idle.queryState(60);
-    if (activity === "locked") return null;
-    const window = await chrome.windows.getLastFocused();
-    if (!window.focused) return null;
-    const [tab] = await chrome.tabs.query({ active: true, windowId: window.id });
-    const host = hostname(tab?.url);
+async function activePage({ windowId, idleState } = {}) {
+    if (windowId === chrome.windows.WINDOW_ID_NONE || idleState === "locked") return null;
+    const [activity, window, [tab]] = await Promise.all([
+        idleState ?? chrome.idle.queryState(60),
+        windowId === undefined ? chrome.windows.getLastFocused() : { focused: true, id: windowId },
+        chrome.tabs.query(windowId === undefined
+            ? { active: true, lastFocusedWindow: true }
+            : { active: true, windowId }),
+    ]);
+    if (activity === "locked" || !window.focused || tab?.windowId !== window.id) return null;
+    const host = hostname(tab.url);
     if (!host) return null;
     return {
         id: tab.id, host, url: tab.url,
         used: activity !== "idle" || (tab.audible && !tab.mutedInfo?.muted)
     };
+}
+
+function observePage(options) {
+    // Read the foreground state before earlier policy requests can delay this event.
+    const at = Date.now();
+    return { at, page: activePage(options).catch(() => null) };
+}
+
+function enqueueTracking(options) {
+    const observation = observePage(options);
+    return enqueue(() => track(observation, options));
 }
 
 function backendRequest(tracking, path, options = {}) {
@@ -139,22 +155,31 @@ async function enforceActivePage(page, tracking) {
 async function refreshPolicy(tracking) {
     try {
         const response = await backendRequest(tracking, "/web-tracking/policy");
-        if (response.ok) {
-            tracking.policy = await response.json();
-            await installPolicy(tracking.policy, tracking.origin);
+        if (!response.ok) return false;
+        const policy = await response.json();
+        if (!Array.isArray(policy.targets)) return false;
+        if (tracking.policy?.usage_day !== policy.usage_day) {
+            tracking.pending = {};
+            tracking.inflight = {};
         }
+        tracking.policy = policy;
+        await installPolicy(policy, tracking.origin);
+        return true;
     } catch (error) {
         console.warn("MMT policy refresh", error);
+        return false;
     }
 }
 
 async function sendPendingUsage(tracking) {
     tracking.inflight ??= {};
+    const usageDay = tracking.policy.usage_day;
     for (const [host, ms] of Object.entries(tracking.pending)) {
+        if (tracking.policy.usage_day !== usageDay) break;
         const seconds = Math.min(120, Math.floor(ms / 1000));
         if (!seconds) continue;
         const batch = tracking.inflight[host] ??= {
-            event_id: crypto.randomUUID(), duration_seconds: seconds,
+            event_id: crypto.randomUUID(), duration_seconds: seconds, usage_day: usageDay,
         };
         try {
             await chrome.storage.session.set({ tracking });
@@ -171,7 +196,7 @@ async function sendPendingUsage(tracking) {
                 delete tracking.inflight[host];
                 tracking.pending[host] = ms - batch.duration_seconds * 1000;
                 if (tracking.pending[host] === 0) delete tracking.pending[host];
-                if (result.replayed) {
+                if (result.replayed || result.stale) {
                     await chrome.storage.session.set({ tracking });
                     await refreshPolicy(tracking);
                     continue;
@@ -210,18 +235,23 @@ async function sendPendingUsage(tracking) {
     return true;
 }
 
-async function track({ flush = false, refresh = false } = {}) {
+async function track(observation, { flush = false, refresh = false } = {}) {
     const { tracking } = await chrome.storage.session.get("tracking");
     if (!tracking) return;
-    const now = Date.now();
-    if (tracking.active) {
-        const elapsed = Math.min(MAX_SAMPLE_MS, Math.max(0, now - tracking.since));
-        tracking.pending[tracking.active] = (tracking.pending[tracking.active] || 0) + elapsed;
-    }
+    const now = observation.at;
+    const since = Math.max(tracking.since, now - MAX_SAMPLE_MS);
     tracking.since = now;
-    const page = await activePage();
-    if (refresh || page && tracking.observedHost !== page.host) await refreshPolicy(tracking);
+    const page = await observation.page;
+    if (refresh || now >= (tracking.policy.usage_day_end_ms ?? Infinity)
+        || page && tracking.observedHost !== page.host) {
+        await refreshPolicy(tracking);
+    }
     const policy = tracking.policy;
+    const from = Math.max(since, policy.usage_day_start_ms ?? -Infinity);
+    const to = Math.min(now, policy.usage_day_end_ms ?? Infinity);
+    if (tracking.active && to > from) {
+        tracking.pending[tracking.active] = (tracking.pending[tracking.active] || 0) + to - from;
+    }
     const pendingTotal = Object.values(tracking.pending).reduce((total, ms) => total + ms, 0);
     const nowAtLimit = Object.entries(tracking.pending).some(([host, ms]) =>
         ms >= (policy.remaining?.[host] ?? Infinity) * 1000
@@ -246,7 +276,7 @@ async function reportBlockedAdultHost(tracking, host) {
     }
 }
 
-async function connect(message, sender) {
+async function connect(message, sender, observation) {
     const page = new URL(sender.url);
     if (page.origin !== message.origin || !["/child/", "/child/index.html"].includes(page.pathname)) return false;
     if (!/^[0-9a-f-]{36}\.[0-9]{1,12}\.[0-9a-f]{64}$/.test(message.token)) return false;
@@ -255,15 +285,11 @@ async function connect(message, sender) {
     const sameProfile = old?.token.split(".")[0] === message.token.split(".")[0];
     const tracking = sameProfile
         ? { ...old, token: message.token }
-        : { origin: message.origin, token: message.token, since: Date.now(), pending: {} };
-    const policyResponse = await backendRequest(tracking, "/web-tracking/policy");
-    if (!policyResponse.ok) return false;
-    tracking.policy = await policyResponse.json();
-    if (!Array.isArray(tracking.policy.targets)) return false;
-    await installPolicy(tracking.policy, tracking.origin);
+        : { origin: message.origin, token: message.token, since: observation.at, pending: {} };
+    if (!await refreshPolicy(tracking)) return false;
     await chrome.storage.session.set({ tracking });
     if (!(await chrome.alarms.get(ALARM))) await chrome.alarms.create(ALARM, { periodInMinutes: 0.5 });
-    await track();
+    await track(observation);
     return true;
 }
 
@@ -304,11 +330,12 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
         return true;
     }
     if (message.type === "pulse" && sender.tab?.active) {
-        enqueue(() => track());
+        enqueueTracking();
         return;
     }
     if (message.type === "connect" && sender.url) {
-        enqueue(() => connect(message, sender)).then(connected => respond({ connected: connected === true }));
+        const observation = observePage();
+        enqueue(() => connect(message, sender, observation)).then(connected => respond({ connected: connected === true }));
         return true;
     }
     if (message.type === "blocked-page" && sender.url?.startsWith(chrome.runtime.getURL("blocked.html") + "?")) {
@@ -329,14 +356,14 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
 
 chrome.runtime.onInstalled.addListener(() => enqueue(() => installPolicy({}, null)));
 chrome.runtime.onStartup.addListener(() => enqueue(() => installPolicy({}, null)));
-chrome.tabs.onActivated.addListener(() => enqueue(() => track({ flush: true })));
+chrome.tabs.onActivated.addListener(() => enqueueTracking({ flush: true }));
 chrome.tabs.onUpdated.addListener((_tab, changes) => {
-    if (changes.url || changes.audible !== undefined) enqueue(() => track({ flush: true }));
+    if (changes.url || changes.audible !== undefined) enqueueTracking({ flush: true });
 });
-chrome.tabs.onRemoved.addListener(() => enqueue(() => track({ flush: true })));
-chrome.windows.onFocusChanged.addListener(() => enqueue(() => track({ flush: true })));
-chrome.idle.onStateChanged.addListener(() => enqueue(() => track({ flush: true })));
+chrome.tabs.onRemoved.addListener(() => enqueueTracking({ flush: true }));
+chrome.windows.onFocusChanged.addListener(windowId => enqueueTracking({ flush: true, windowId }));
+chrome.idle.onStateChanged.addListener(idleState => enqueueTracking({ flush: true, idleState }));
 chrome.idle.setDetectionInterval(60);
 chrome.alarms.onAlarm.addListener(alarm => {
-    if (alarm.name === ALARM) enqueue(() => track({ flush: true, refresh: true }));
+    if (alarm.name === ALARM) enqueueTracking({ flush: true, refresh: true });
 });

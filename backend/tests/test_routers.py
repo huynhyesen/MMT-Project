@@ -90,7 +90,8 @@ def client(mock_db, parent_credentials):
 
 @pytest.fixture
 def mock_relay_manager(monkeypatch):
-    async def mock_connect(device_hwid, websocket):
+    async def mock_connect(device_hwid, websocket, *, role):
+        assert role == "agent"
         # Giả lập quá trình chấp nhận WebSocket connection
         await websocket.accept()
 

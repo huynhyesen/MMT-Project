@@ -223,19 +223,19 @@ textarea:focus {
 }
 
 /* --- 9. THANH TIẾN TRÌNH & HIỆU ỨNG TỎA SÁNG (PROGRESS BAR & SHIMMER) --- */
-.progress-bar-animated {
+#summary-progress-bar {
     position: relative;
     overflow: hidden;
 }
 
-.progress-bar-animated::after {
+#summary-progress-bar::after {
     content: '';
     position: absolute;
     top: 0;
     left: -100%;
     width: 60%;
     height: 100%;
-    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.25), transparent);
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.35), transparent);
     animation: progressShimmer 2.5s infinite;
 }
 

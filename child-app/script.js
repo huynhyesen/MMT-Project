@@ -20,7 +20,6 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
         let selectedMinutes = 15;
         let alert15Shown = false;
         let alert5Shown = false;
-        let currentActiveTab = "overview";
 
         // --- HỆ THỐNG ÂM THANH THÔNG BÁO "TING" & DESKTOP NOTIFICATION ---
         let soundEnabled = localStorage.getItem("mmt_child_sound") !== "false";
@@ -147,8 +146,6 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
 
         // --- CHUYỂN ĐỔI TAB SIDEBAR ---
         function switchChildTab(tabName) {
-            currentActiveTab = tabName;
-
             document.querySelectorAll('.tab-pane').forEach(el => el.classList.add('hidden'));
             const targetPane = document.getElementById(`tab-${tabName}`);
             if (targetPane) targetPane.classList.remove('hidden');
@@ -246,9 +243,9 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
                 showToast("🔒 Cha Mẹ đã tạm khóa máy tính!", "rose");
             } else if (type === "UNLOCK_MACHINE") {
                 playNotificationSound('success');
-                showDesktopNotification("🔓 Thông báo từ Cha Mẹ", "Máy tính đã được mở khóa!");
+                showDesktopNotification("🔓 Thông báo từ Cha Mẹ", "Cha mẹ đã gỡ khóa thủ công.");
                 document.getElementById("emergency-lock-overlay").classList.add("hidden");
-                showToast("🔓 Cha Mẹ đã mở khóa máy tính!", "emerald");
+                showToast("🔓 Cha mẹ đã gỡ khóa thủ công.", "emerald");
             } else if (type === "PARENT_MESSAGE" || type === "MESSAGE") {
                 const message = data.message || data.data?.message || "";
                 playNotificationSound('ting');
@@ -340,8 +337,28 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
         }
 
         // --- SUB-TABS TRONG FORM XIN PHÉP ---
-        let webRequestKind = null;
-        let appExtensionTarget = null;
+        let extensionRequest = null;
+
+        function unlockRequestType(type, target) {
+            if (extensionRequest?.type === type && extensionRequest.target.toLowerCase() === target.toLowerCase()) {
+                return type === "APP" ? "APP_TIME_EXTENSION" : "WEB_TIME_EXTENSION";
+            }
+            return `PERMISSION_${type}`;
+        }
+
+        function updateUnlockRequestLabel() {
+            const type = document.getElementById("unlock-type").value;
+            const target = document.getElementById("unlock-target").value.trim();
+            const requestType = unlockRequestType(type, target);
+            const label = document.getElementById("unlock-submit-label");
+            if (requestType === "APP_TIME_EXTENSION") {
+                label.textContent = "Xin thêm giờ cho ứng dụng";
+            } else if (requestType === "WEB_TIME_EXTENSION") {
+                label.textContent = "Xin thêm giờ cho trang này";
+            } else {
+                label.textContent = "Gửi yêu cầu xin mở";
+            }
+        }
 
         function openBrowserRequest() {
             const url = new URL(location.href);
@@ -355,13 +372,12 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
             history.replaceState(null, "", url);
             switchChildTab("request");
             switchFormTab(kind === "daily" ? "time" : "unlock");
+            extensionRequest = kind === "expired" ? { type: "WEBSITE", target: host } : null;
             if (kind !== "daily") {
-                webRequestKind = kind;
                 document.getElementById("unlock-target").value = host;
                 document.getElementById("unlock-type").value = "WEBSITE";
-                document.getElementById("unlock-submit-label").textContent =
-                    kind === "expired" ? "Xin thêm giờ cho trang này" : "Gửi yêu cầu xin mở trang";
             }
+            updateUnlockRequestLabel();
         }
 
         function switchFormTab(tab) {
@@ -445,8 +461,7 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
             }
 
             const payload = {
-                request_type: targetType === "APP" && target === appExtensionTarget ? "APP_TIME_EXTENSION"
-                    : targetType === "WEBSITE" && webRequestKind === "expired" ? "WEB_TIME_EXTENSION" : `PERMISSION_${targetType}`,
+                request_type: unlockRequestType(targetType, target),
                 target_detail: target,
                 category: category,
                 requested_minutes: minutes,
@@ -462,9 +477,8 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
                 if (res.ok) {
                     showToast(`Đã gửi yêu cầu xin mở "${target}" tới Cha Mẹ! 📨`, "emerald");
                     document.getElementById("unlock-target").value = "";
-                    webRequestKind = null;
-                    appExtensionTarget = null;
-                    document.getElementById("unlock-submit-label").textContent = "Gửi yêu cầu xin mở trang";
+                    extensionRequest = null;
+                    updateUnlockRequestLabel();
                     document.getElementById("unlock-reason").value = "";
                     fetchChildRequests();
                     switchChildTab('history');
@@ -611,12 +625,12 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
                 if (!response.ok) throw new Error("Không thể kiểm tra quyền truy cập.");
                 const result = await response.json();
                 if (result.is_expired && result.time_limit_minutes) {
-                    appExtensionTarget = target;
+                    extensionRequest = { type: "APP", target };
                     document.getElementById("unlock-type").value = "APP";
                     document.getElementById("unlock-target").value = target;
                     switchChildTab("request");
                     switchFormTab("unlock");
-                    document.getElementById("unlock-submit-label").textContent = "Xin thêm giờ cho ứng dụng";
+                    updateUnlockRequestLabel();
                     document.getElementById("unlock-reason").focus();
                 }
                 if (!result.allowed) throw new Error(result.reason);
@@ -1021,6 +1035,8 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
         // --- KHỞI TẠO BAN ĐẦU ---
         window.addEventListener("DOMContentLoaded", async () => {
             updateSoundUI();
+            document.getElementById("unlock-target").addEventListener("input", updateUnlockRequestLabel);
+            document.getElementById("unlock-type").addEventListener("change", updateUnlockRequestLabel);
             showBackendAddress();
             await fetchActiveChild();
             initWebSocket();

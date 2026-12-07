@@ -8,21 +8,20 @@ import webbrowser
 from cloud_sync import child_dashboard_url, device_headers
 from typing import Optional
 
-_tray_thread: Optional[threading.Thread] = None
 _tray_root = None
-_backend_url = "http://127.0.0.1:8008"
-_remaining_text = "Đang kết nối..."
 
 def start_tray_companion(backend_url: str = "http://127.0.0.1:8008") -> Optional[threading.Thread]:
     """
     Khởi chạy tiện ích khay hệ thống / widget nhỏ ở góc dưới màn hình máy con.
     Hiển thị thời gian còn lại theo thời gian thực và cho phép con 1-click mở Góc Của Con.
     """
-    global _tray_thread, _backend_url
-    _backend_url = backend_url.rstrip("/")
+    backend_url = backend_url.rstrip("/")
 
     if sys.platform != "win32" and not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
         return None
+
+    def open_child_dashboard():
+        webbrowser.open(child_dashboard_url(backend_url))
 
     def _gui_loop():
         global _tray_root
@@ -71,16 +70,16 @@ def start_tray_companion(backend_url: str = "http://127.0.0.1:8008") -> Optional
                 padx=6,
                 pady=2,
                 cursor="hand2",
-                command=lambda: webbrowser.open(child_dashboard_url(_backend_url))
+                command=open_child_dashboard
             )
             btn_open.pack(side="right", padx=2)
 
             # Click vào nhãn cũng mở web
-            label.bind("<Button-1>", lambda e: webbrowser.open(child_dashboard_url(_backend_url)))
+            label.bind("<Button-1>", lambda e: open_child_dashboard())
 
             # Menu chuột phải
             menu = tk.Menu(root, tearoff=0, bg="#1e293b", fg="white", font=("Arial", 9))
-            menu.add_command(label="🌐 Mở Góc Của Con", command=lambda: webbrowser.open(child_dashboard_url(_backend_url)))
+            menu.add_command(label="🌐 Mở Góc Của Con", command=open_child_dashboard)
             menu.add_separator()
             menu.add_command(label="Ẩn tiện ích", command=root.withdraw)
 
@@ -96,7 +95,7 @@ def start_tray_companion(backend_url: str = "http://127.0.0.1:8008") -> Optional
             # Vòng lặp cập nhật thời gian còn lại từ Backend mỗi 15s
             def _update_stats():
                 try:
-                    req = urllib.request.Request(f"{_backend_url}/usage-stats/", headers=device_headers())
+                    req = urllib.request.Request(f"{backend_url}/usage-stats/", headers=device_headers())
                     with urllib.request.urlopen(req, timeout=2) as resp:
                         data = json.loads(resp.read().decode("utf-8"))
                         rem_sec = data.get("remaining_seconds", 0)
@@ -122,9 +121,9 @@ def start_tray_companion(backend_url: str = "http://127.0.0.1:8008") -> Optional
         except Exception as e:
             print(f"⚠️ [TRAY COMPANION] Không thể khởi chạy tiện ích khay hệ thống: {e}")
 
-    _tray_thread = threading.Thread(target=_gui_loop, daemon=True, name="Tray-Companion-Thread")
-    _tray_thread.start()
-    return _tray_thread
+    thread = threading.Thread(target=_gui_loop, daemon=True, name="Tray-Companion-Thread")
+    thread.start()
+    return thread
 
 def stop_tray_companion():
     """Đóng tiện ích khay hệ thống khi tắt Agent."""

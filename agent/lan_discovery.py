@@ -2,7 +2,7 @@ import socket
 import json
 import threading
 import time
-from typing import Optional, Dict, Any
+from typing import Optional
 
 DISCOVERY_PORT = 8889
 MAGIC_REQUEST = b"DISCOVER_MMT_PARENT_SERVER"

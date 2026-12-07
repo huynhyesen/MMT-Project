@@ -55,7 +55,7 @@ async def cloud_relay_endpoint(
         await websocket.close(code=1008)
         return
 
-    await manager.connect(device_hwid, websocket)
+    await manager.connect(device_hwid, websocket, role="agent")
     try:
         await manager.send_to_device("parent_dashboard", {
             "type": "DEVICE_CONNECTED_WAN",
@@ -85,6 +85,13 @@ async def cloud_relay_endpoint(
         })
 
 
+async def send_machine_command(hwid: str, message: dict) -> bool:
+    if not await manager.send_to_device(hwid, message, role="agent"):
+        return False
+    await manager.send_to_device(hwid, message, role="dashboard")
+    return True
+
+
 @router.post("/relay/command")
 async def send_relay_command(payload: RelayCommandRequest):
     target_hwid = payload.target_hwid
@@ -104,13 +111,19 @@ async def send_relay_command(payload: RelayCommandRequest):
         "timestamp": time.time(),
     }
 
-    # Command phải được gửi đúng thiết bị đích, không broadcast toàn hệ thống.
-    sent = await manager.send_to_device(target_hwid, message)
-
+    if action == "MESSAGE":
+        sent = await manager.send_to_device(target_hwid, message, role="dashboard")
+        destination = "Góc Của Con"
+    elif action in {"LOCK_MACHINE", "UNLOCK_MACHINE"}:
+        sent = await send_machine_command(target_hwid, message)
+        destination = "Agent"
+    else:
+        sent = await manager.send_to_device(target_hwid, message)
+        destination = "Thiết bị"
     if not sent:
         raise HTTPException(
             status_code=404,
-            detail=f"Thiết bị {target_hwid} hiện không kết nối.",
+            detail=f"{destination} trên máy {target_hwid} hiện không kết nối.",
         )
 
     return {

@@ -2,7 +2,6 @@ import platform
 import os
 import uuid
 import hashlib
-import subprocess
 
 def get_device_hwid() -> str:
     """

@@ -1,6 +1,5 @@
 import os
 import sys
-import platform
 
 WINDOWS_SERVICE_NAME = "MMTAgentService"
 WINDOWS_DISPLAY_NAME = "MMT Parental Control Client Agent"

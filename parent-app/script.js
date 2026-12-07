@@ -221,9 +221,7 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
                             }
                             fetchChildren();
                         } else if (data.type === "PROFILES_UPDATED" || data.type === "CHILD_SWITCHED") {
-                            fetchChildren();
-                            fetchUsageStats();
-                            fetchChildren();
+                            fetchChildren().then(fetchUsageStats);
                         } else if (data.type === "CURFEW_UPDATED") {
                             fetchCurfew();
                         } else if (data.type === "RULES_UPDATED") {
@@ -410,12 +408,16 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
                     })
                 });
 
-                if (response.ok) {
-                    showToast(`Đã ${status === "APPROVED" ? "cho phép" : "từ chối"} yêu cầu #${requestId}!`, "success");
+                if (!response.ok) {
+                    const result = await response.json().catch(() => ({}));
+                    showToast(typeof result.detail === "string" ? result.detail : "Không thể xử lý yêu cầu.", "danger");
                     fetchRequests();
-                    fetchRules();
-                    fetchUsageStats();
+                    return;
                 }
+                showToast(`Đã ${status === "APPROVED" ? "cho phép" : "từ chối"} yêu cầu #${requestId}!`, "success");
+                fetchRequests();
+                fetchRules();
+                fetchUsageStats();
             } catch (error) {
                 alert("Lỗi kết nối tới máy chủ: " + error.message);
             }
@@ -534,10 +536,12 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
                 return;
             }
 
+            const childId = selectedChildId;
             items.forEach(item => {
                 const row = document.createElement("div");
                 
                 const isAdult = item.tag === "ADULT";
+                const canSetLimit = childId !== null && !isAdult;
                 let remColor = "text-emerald-700 bg-emerald-50 border-emerald-200";
                 let barColor = "bg-emerald-600";
                 if (isAdult || item.is_expired) {
@@ -562,22 +566,19 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
                             <span class="text-[11px] px-2.5 py-0.5 rounded-full border ${remColor}">
                                 ${item.is_expired ? '🛑 Đã hết giờ (0p)' : item.remaining_formatted}
                             </span>
-                            ${isAdult ? "" : `<button data-argument="${escapeHtml(item.app_name)}" data-rule-type="${item.rule_type}" onclick="openLimitModal(this.dataset.argument, ${item.time_limit_minutes}, this.dataset.ruleType)" class="text-blue-600 hover:text-blue-800 text-xs font-semibold px-2 py-1 bg-white border border-blue-200 rounded-lg shadow-xs">
+                            ${canSetLimit ? `<button data-argument="${escapeHtml(item.app_name)}" data-rule-type="${item.rule_type}" onclick="openLimitModal(this.dataset.argument, ${item.time_limit_minutes}, this.dataset.ruleType, ${childId})" class="text-blue-600 hover:text-blue-800 text-xs font-semibold px-2 py-1 bg-white border border-blue-200 rounded-lg shadow-xs">
                                 ⚙️ Đặt hạn mức
-                            </button>`}
+                            </button>` : ""}
                         </div>
                     </div>
                     
                     <div class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-200/50">
-                        ${isAdult ? "" : `<div class="flex items-center gap-1 text-[11px] text-slate-500">
+                        ${canSetLimit ? `<div class="flex items-center gap-1 text-[11px] text-slate-500">
                             <span>⚡ Tự điền nhanh:</span>
-                            <button data-argument="${escapeHtml(item.app_name)}" data-rule-type="${item.rule_type}" onclick="setQuickLimit(this.dataset.argument, 30, this.dataset.ruleType)" class="px-2 py-0.5 bg-white hover:bg-blue-50 hover:text-blue-600 border border-slate-200 rounded text-[10px] font-semibold">30p</button>
-                            <button data-argument="${escapeHtml(item.app_name)}" data-rule-type="${item.rule_type}" onclick="setQuickLimit(this.dataset.argument, 45, this.dataset.ruleType)" class="px-2 py-0.5 bg-white hover:bg-blue-50 hover:text-blue-600 border border-slate-200 rounded text-[10px] font-semibold">45p</button>
-                            <button data-argument="${escapeHtml(item.app_name)}" data-rule-type="${item.rule_type}" onclick="setQuickLimit(this.dataset.argument, 60, this.dataset.ruleType)" class="px-2 py-0.5 bg-white hover:bg-blue-50 hover:text-blue-600 border border-slate-200 rounded text-[10px] font-semibold">60p</button>
-                            <button data-argument="${escapeHtml(item.app_name)}" data-rule-type="${item.rule_type}" onclick="setQuickLimit(this.dataset.argument, 90, this.dataset.ruleType)" class="px-2 py-0.5 bg-white hover:bg-blue-50 hover:text-blue-600 border border-slate-200 rounded text-[10px] font-semibold">90p</button>
-                            <button data-argument="${escapeHtml(item.app_name)}" data-rule-type="${item.rule_type}" onclick="setQuickLimit(this.dataset.argument, 120, this.dataset.ruleType)" class="px-2 py-0.5 bg-white hover:bg-blue-50 hover:text-blue-600 border border-slate-200 rounded text-[10px] font-semibold">120p</button>
-                            <button data-argument="${escapeHtml(item.app_name)}" data-rule-type="${item.rule_type}" onclick="setQuickLimit(this.dataset.argument, 0, this.dataset.ruleType)" class="px-2 py-0.5 bg-white hover:bg-slate-100 border border-slate-200 rounded text-[10px] font-semibold text-slate-500">Không GH</button>
-                        </div>`}
+                            ${[30, 45, 60, 90, 120, 0].map(minutes => `
+                                <button data-argument="${escapeHtml(item.app_name)}" data-rule-type="${item.rule_type}" onclick="setQuickLimit(this.dataset.argument, ${minutes}, this.dataset.ruleType, ${childId})" class="px-2 py-0.5 bg-white border border-slate-200 rounded text-[10px] font-semibold ${minutes ? "hover:bg-blue-50 hover:text-blue-600" : "hover:bg-slate-100 text-slate-500"}">${minutes ? minutes + "p" : "Không GH"}</button>
+                            `).join("")}
+                        </div>` : ""}
                         <div class="flex items-center gap-2 flex-1 max-w-xs">
                             <div class="w-full bg-slate-200 h-1.5 rounded-full overflow-hidden flex-1">
                                 <div class="${barColor} h-full rounded-full transition-all" style="width: ${item.percentage}%"></div>
@@ -590,33 +591,37 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
             });
         }
 
-        async function setQuickLimit(targetName, mins, ruleType) {
+        async function setQuickLimit(targetName, mins, ruleType, childId) {
             try {
-                const res = await consoleFetch(`${API_BASE}/rules/`, {
-                    method: "POST",
+                const res = await consoleFetch(`${API_BASE}/children/${childId}/rule-limit/`, {
+                    method: "PATCH",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({
                         rule_type: ruleType,
                         target_value: targetName,
-                        action: "ALLOW",
                         time_limit_minutes: mins
                     })
                 });
-                if (res.ok) {
-                    showToast(`⏱️ Đã đặt hạn mức cho "${targetName}": ${mins > 0 ? mins + ' phút' : 'Không giới hạn'}!`, "success");
-                    fetchUsageStats();
-                    fetchRules();
+                if (!res.ok) {
+                    const result = await res.json().catch(() => ({}));
+                    throw new Error(typeof result.detail === "string" ? result.detail : "Không thể lưu hạn mức.");
                 }
+                showToast(`⏱️ Đã đặt hạn mức cho "${targetName}": ${mins > 0 ? mins + ' phút' : 'Không giới hạn'}!`, "success");
+                fetchUsageStats();
+                fetchRules();
+                return true;
             } catch (err) {
-                alert("Lỗi cài đặt giới hạn: " + err.message);
+                showToast(err.message, "danger");
+                return false;
             }
         }
 
-        function openLimitModal(targetName, currentLimit, ruleType) {
+        function openLimitModal(targetName, currentLimit, ruleType, childId) {
             const targetInput = document.getElementById("limitModalTarget");
             targetInput.value = targetName;
             targetInput.dataset.ruleType = ruleType;
-            document.getElementById("limitModalMinutes").value = currentLimit || 60;
+            targetInput.dataset.childId = childId;
+            document.getElementById("limitModalMinutes").value = currentLimit ?? 60;
             document.getElementById("limit-modal-target-title").innerText = `Cài đặt giới hạn cho: "${targetName}"`;
             document.getElementById("limit-modal").classList.remove("hidden");
         }
@@ -633,8 +638,9 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
             e.preventDefault();
             const target = document.getElementById("limitModalTarget");
             const mins = parseInt(document.getElementById("limitModalMinutes").value, 10);
-            closeLimitModal();
-            await setQuickLimit(target.value, mins, target.dataset.ruleType);
+            if (await setQuickLimit(target.value, mins, target.dataset.ruleType, target.dataset.childId)) {
+                closeLimitModal();
+            }
         }
 
         let curfewRequestId = 0;
@@ -1001,11 +1007,14 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
         }
 
         async function quickAllowAlert(target, isWeb) {
-            await setQuickLimit(target, 45, isWeb ? "WEBSITE" : "APP");
-            fetchAlerts();
+            await applyAlertRule(target, isWeb, "ALLOW");
         }
 
         async function quickBlockAlert(target, isWeb) {
+            await applyAlertRule(target, isWeb, "BLOCK");
+        }
+
+        async function applyAlertRule(target, isWeb, action) {
             try {
                 const response = await consoleFetch(`${API_BASE}/rules/`, {
                     method: "POST",
@@ -1013,13 +1022,18 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
                     body: JSON.stringify({
                         rule_type: isWeb ? "WEBSITE" : "APP",
                         target_value: target,
-                        action: "BLOCK"
+                        action,
+                        time_limit_minutes: action === "ALLOW" ? 45 : 60
                     })
                 });
-                if (!response.ok) throw new Error("Không thể lưu quy tắc chặn.");
-                showToast(`⛔ Đã đưa "${target}" vào danh sách chặn!`, "info");
+                if (!response.ok) {
+                    const result = await response.json().catch(() => ({}));
+                    throw new Error(typeof result.detail === "string" ? result.detail : "Không thể lưu quy tắc.");
+                }
+                showToast(action === "ALLOW" ? `✅ Đã cho phép "${target}" trong 45 phút!` : `⛔ Đã đưa "${target}" vào danh sách chặn!`, "info");
                 fetchAlerts();
                 fetchRules();
+                fetchUsageStats();
             } catch (error) {
                 showToast(error.message, "danger");
             }

@@ -14,17 +14,18 @@ from monitor import (
     elapsed_foreground_seconds, get_active_app_metadata, get_foreground_app, tracked_app,
 )
 from web_policy import (
-    ADULT_BLOCK_DOMAINS, DEFAULT_BLOCKED_HOSTS, blocked_hosts_for_agent, is_adult_host, normalize_host,
+    ADULT_BLOCK_DOMAINS, DEFAULT_BLOCKED_HOSTS, blocked_hosts_for_agent,
 )
 from blocker import (
-    enforce_block_policy, kill_blocked_process, block_websites, unblock_websites, unblock_all_websites,
+    enforce_block_policy, kill_blocked_process, block_websites, sync_blocked_websites, unblock_all_websites,
     lock_system, extract_domain, matches_app_rule, app_restriction,
 )
 from hwid import get_device_hwid, get_machine_info
 from cloud_sync import load_agent_config, device_headers, pair_with_backend, fetch_parent_config
 from lan_discovery import discover_parent_server
-from anti_tamper.supervisor import AntiTamperSupervisor, report_tamper_attempt
-from kiosk_lock import show_kiosk_lock, hide_kiosk_lock, is_kiosk_active
+from anti_tamper.supervisor import AntiTamperSupervisor
+from kiosk_lock import show_kiosk_lock, hide_kiosk_lock
+from lock_state import MachineLockState
 from tray_companion import start_tray_companion, stop_tray_companion
 
 _cleaned_up = False
@@ -32,7 +33,7 @@ _cleaned_up = False
 def cleanup_agent():
     """
     Dọn dẹp hệ thống khi tắt ứng dụng trên máy con:
-    - Xóa toàn bộ danh sách chặn trong file hosts (trả lại quyền truy cập mạng bình thường)
+    - Xóa các mục MMT đã thêm vào file hosts
     - Đóng màn hình Kiosk khóa nếu đang hiển thị
     - Đóng tiện ích khay hệ thống (System Tray companion)
     """
@@ -55,7 +56,7 @@ def cleanup_agent():
         stop_tray_companion()
     except Exception:
         pass
-    print("✅ [DỌN DẸP] Đã gỡ bỏ toàn bộ danh sách chặn và hoàn tất dọn dẹp.")
+    print("✅ [DỌN DẸP] Đã hoàn tất dọn dẹp Agent.")
 
 # Đăng ký dọn dẹp khi tiến trình kết thúc
 atexit.register(cleanup_agent)
@@ -154,15 +155,12 @@ def sync_allowed_rules():
 
     blocked_domains = blocked_hosts_for_agent(rules)
     allowed_targets = set()
-    allowed_domains = set()
     blocked_apps = set()
     quotas = {}
     for rule in rules:
         if rule["rule_type"] == "WEBSITE":
-            host = normalize_host(rule["target_value"])
-            if rule["action"] == "ALLOW" and host and not is_adult_host(host):
-                allowed_domains.add(host)
-        elif target := extract_domain(rule["target_value"]):
+            continue
+        if target := extract_domain(rule["target_value"]):
             if rule["action"] == "ALLOW":
                 allowed_targets.add(target)
                 limit = rule.get("time_limit_minutes", 0) or 0
@@ -175,9 +173,7 @@ def sync_allowed_rules():
                 blocked_apps.add(target)
 
     if not hosts_synced or BLOCKED_DOMAINS != blocked_domains:
-        unblock_websites((BLOCKED_DOMAINS | allowed_domains) - blocked_domains)
-        block_websites(blocked_domains)
-        hosts_synced = True
+        hosts_synced = sync_blocked_websites(blocked_domains)
     ALLOWED_TARGETS = allowed_targets
     BLOCKED_DOMAINS = blocked_domains
     BLOCKED_APPS = blocked_apps
@@ -247,9 +243,8 @@ async def monitor_apps_task():
 
         await asyncio.sleep(poll_interval)
 
-async def listen_to_server(curfew_changed):
+async def listen_to_server(locks, usage_changed):
     """Tác vụ kết nối WebSocket / Cloud Relay (Hỗ trợ cả LAN và WAN)."""
-    global time_limit_locked
     while True:
         try:
             active_uri = get_ws_url(BACKEND_HTTP)
@@ -263,6 +258,7 @@ async def listen_to_server(curfew_changed):
                 
                 # Đồng bộ cấu hình quy tắc ban đầu từ Phụ huynh
                 sync_allowed_rules()
+                usage_changed.set()
 
                 while True:
                     response = await websocket.recv()
@@ -273,109 +269,50 @@ async def listen_to_server(curfew_changed):
                         msg_type = data.get("type", "") if isinstance(data, dict) else ""
                     except (ValueError, TypeError):
                         continue
+                    if not isinstance(msg_type, str):
+                        continue
 
                     if msg_type == "LOCK_MACHINE":
                         print("🔒 [AGENT] Nhận lệnh khóa máy từ Phụ huynh! Đang khóa...")
-                        show_kiosk_lock(
-                            reason="Phụ huynh đã tạm khóa máy tính từ xa",
-                            is_bedtime=False,
-                            backend_url=BACKEND_HTTP
-                        )
-                        lock_system()
+                        locks.set_manual(True)
                     elif msg_type == "UNLOCK_MACHINE":
-                        print("🔓 [AGENT] Nhận lệnh mở khóa máy từ Phụ huynh!")
-                        time_limit_locked = False
-                        hide_kiosk_lock()
+                        print("🔓 [AGENT] Nhận lệnh gỡ khóa thủ công từ Phụ huynh.")
+                        locks.set_manual(False)
                     elif msg_type == "CURFEW_UPDATED":
-                        curfew_changed.set()
-
-                    try:
-                        
-                        if msg_type == "REQUEST_DECIDED":
-                            req_info = data.get("data", {})
-                            req_status = req_info.get("status")
-                            req_type = req_info.get("request_type", "")
-                            
-                            if req_status == "APPROVED":
-                                if req_type == "TIME_EXTENSION":
-                                    limit_m = req_info.get("time_limit_minutes", 30)
-                                    print(f"⏳ [AGENT] Phụ huynh đã duyệt cộng thêm {limit_m} phút sử dụng máy tính cho con!")
-                                    time_limit_locked = False
-                                    if not bedtime_locked:
-                                        hide_kiosk_lock()
-                                    sync_allowed_rules()
-                                else:
-                                    sync_allowed_rules()
-
-                        elif msg_type in ["RULES_RESET", "FULL_RESET", "RULES_UPDATED", "LIMIT_UPDATED", "ONBOARDING_UPDATED", "DAILY_RESET_TRIGGERED", "DAILY_RESET", "USAGE_RESET"]:
-                            print(f"🔄 [AGENT] Nhận tín hiệu cập nhật / làm mới từ máy chủ ({msg_type})!")
-                            if msg_type in ["RULES_RESET", "FULL_RESET", "LIMIT_UPDATED", "DAILY_RESET_TRIGGERED", "DAILY_RESET", "USAGE_RESET"]:
-                                time_limit_locked = False
-                                if not bedtime_locked:
-                                    hide_kiosk_lock()
-                            if msg_type in {"USAGE_RESET", "FULL_RESET"}:
-                                pending_usage.clear()
+                        usage_changed.set()
+                    elif msg_type == "REQUEST_DECIDED":
+                        decision = data.get("data")
+                        if isinstance(decision, dict) and decision.get("status") == "APPROVED":
+                            if decision.get("request_type") == "TIME_EXTENSION":
+                                usage_changed.set()
                             sync_allowed_rules()
-
-                    except Exception:
-                        pass
+                    elif msg_type in {
+                        "RULES_RESET", "FULL_RESET", "RULES_UPDATED", "LIMIT_UPDATED",
+                        "ONBOARDING_UPDATED", "DAILY_RESET_TRIGGERED", "DAILY_RESET", "USAGE_RESET",
+                    }:
+                        print(f"🔄 [AGENT] Nhận tín hiệu cập nhật từ máy chủ ({msg_type})")
+                        if msg_type in {"USAGE_RESET", "FULL_RESET"}:
+                            pending_usage.clear()
+                        usage_changed.set()
+                        sync_allowed_rules()
         except Exception as e:
             print(f"⚠️ Mất kết nối tới Server. Thử lại sau 5 giây... ({e})")
             await asyncio.sleep(5)
 
-bedtime_locked = False
-time_limit_locked = False
-
-async def check_bedtime_task(curfew_changed):
+async def check_bedtime_task(locks, usage_changed):
     """Tác vụ kiểm tra định kỳ khung giờ giới nghiêm (Bedtime Mode) & Hạn mức giờ sử dụng."""
-    global bedtime_locked, time_limit_locked, BACKEND_HTTP
     while True:
         try:
             req = urllib.request.Request(f"{BACKEND_HTTP}/usage-stats/", headers=device_headers(DEVICE_CONFIG))
             with urllib.request.urlopen(req, timeout=3) as resp:
-                data = json.loads(resp.read().decode())
-                is_bedtime = data.get("is_bedtime", False)
-                b_hour = data.get("bedtime_hour", "22:00")
-                w_hour = data.get("wakeup_hour", "06:00")
-                rem_sec = data.get("remaining_seconds", 3600)
-                daily_limit = data.get("daily_limit_minutes", 120)
-
-                # 1. Kiểm tra giới nghiêm (Bedtime)
-                if is_bedtime and not bedtime_locked:
-                    bedtime_locked = True
-                    print(f"🌙 [AGENT] Đã vào giờ giới nghiêm ({b_hour} -> {w_hour})! Tự động bật Kiosk khóa để con nghỉ ngơi...")
-                    show_kiosk_lock(
-                        reason=f"Đã đến giờ giới nghiêm nghỉ ngơi ({b_hour} - {w_hour})",
-                        is_bedtime=True,
-                        backend_url=BACKEND_HTTP
-                    )
-                    lock_system()
-                elif not is_bedtime and bedtime_locked:
-                    bedtime_locked = False
-                    print(f"🌅 [AGENT] Đã đến {w_hour} sáng! Kết thúc giờ giới nghiêm, mở lại hệ thống cho con.")
-                    hide_kiosk_lock()
-
-                # 2. Kiểm tra hết thời gian sử dụng trong ngày (Daily Limit)
-                if not is_bedtime:
-                    if rem_sec <= 0 and not time_limit_locked:
-                        time_limit_locked = True
-                        print(f"⏰ [AGENT] Đã hết thời gian sử dụng hôm nay ({daily_limit} phút)! Bật Kiosk khóa...")
-                        show_kiosk_lock(
-                            reason=f"Đã hết thời gian sử dụng hôm nay ({daily_limit} phút)",
-                            is_bedtime=False,
-                            backend_url=BACKEND_HTTP
-                        )
-                    elif rem_sec > 0 and time_limit_locked:
-                        time_limit_locked = False
-                        print("⏳ [AGENT] Thời gian đã được cộng thêm. Đóng Kiosk khóa.")
-                        hide_kiosk_lock()
-        except Exception:
+                locks.update_usage(json.load(resp))
+        except (OSError, ValueError, TypeError, KeyError):
             pass
         try:
-            await asyncio.wait_for(curfew_changed.wait(), timeout=15)
+            await asyncio.wait_for(usage_changed.wait(), timeout=15)
         except TimeoutError:
             pass
-        curfew_changed.clear()
+        usage_changed.clear()
 
 async def main():
     try:
@@ -396,11 +333,14 @@ async def main():
 
         if not sync_allowed_rules():
             block_websites(BLOCKED_DOMAINS)
-        curfew_changed = asyncio.Event()
+        locks = MachineLockState(
+            lambda notice: show_kiosk_lock(notice, BACKEND_HTTP), hide_kiosk_lock, lock_system,
+        )
+        usage_changed = asyncio.Event()
         await asyncio.gather(
             monitor_apps_task(),
-            listen_to_server(curfew_changed),
-            check_bedtime_task(curfew_changed)
+            listen_to_server(locks, usage_changed),
+            check_bedtime_task(locks, usage_changed)
         )
     finally:
         cleanup_agent()

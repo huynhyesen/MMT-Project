@@ -2,7 +2,6 @@ import os
 import sys
 import time
 import subprocess
-import signal
 import hashlib
 import json
 import urllib.request

@@ -75,6 +75,16 @@ class AppWebRule(Base):
     time_limit_minutes = Column(Integer, default=60) # Giới hạn thời gian (phút), 0 = không giới hạn
     used_minutes = Column(Integer, default=0) # Thời gian đã dùng (phút)
 
+
+class DeviceRuleLimit(Base):
+    __tablename__ = "device_rule_limits"
+
+    device_id = Column(String, ForeignKey("devices.id"), primary_key=True)
+    rule_type = Column(String(10), primary_key=True)
+    target_value = Column(String(255), primary_key=True)
+    minutes = Column(Integer, nullable=False)
+
+
 class UsageReceipt(Base):
     __tablename__ = "usage_receipts"
 

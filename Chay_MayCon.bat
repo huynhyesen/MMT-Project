@@ -54,17 +54,23 @@ call ".venv\Scripts\activate.bat"
 :: ========================================================
 :: 4. KIỂM TRA VÀ CÀI ĐẶT THƯ VIỆN ĐẦY ĐỦ
 :: ========================================================
-python -c "from websockets.asyncio.client import connect; import psutil, win32api, requests" >nul 2>&1
+python -c "from websockets.asyncio.client import connect; import psutil, pywintypes, win32api, win32gui, win32process" >nul 2>&1
 if %errorlevel% neq 0 (
     echo [*] Đang cài đặt / cập nhật thư viện cho Agent...
     python -m pip install --upgrade pip >nul 2>&1
     if exist "requirements.txt" (
-        pip install -r requirements.txt
+        python -m pip install -r requirements.txt
     ) else (
-        pip install "websockets>=13.0" psutil pywin32 requests
+        python -m pip install "websockets>=13.0" psutil pywin32
     )
     if !errorlevel! neq 0 (
         echo [LỖI] Cài đặt thư viện thất bại! Vui lòng kiểm tra kết nối Internet.
+        pause
+        exit /b 1
+    )
+    python -c "from websockets.asyncio.client import connect; import psutil, pywintypes, win32api, win32gui, win32process" >nul 2>&1
+    if !errorlevel! neq 0 (
+        echo [LỖI] Không thể nạp thư viện đo thời gian ứng dụng trên Windows.
         pause
         exit /b 1
     )

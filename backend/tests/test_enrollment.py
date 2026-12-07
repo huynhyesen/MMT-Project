@@ -362,7 +362,6 @@ def test_youtube_approval_counts_as_entertainment(parent_credentials, monkeypatc
     manual_entry = "192.0.2.1 www.youtube.com # local override\n"
     hosts_file.write_text(manual_entry)
     monkeypatch.setattr(blocker, "HOSTS_PATH", str(hosts_file))
-    monkeypatch.setattr(blocker, "MANAGED_DOMAINS", set())
     try:
         with (
             TestClient(main.app, headers=basic(parent_credentials)) as parent,
@@ -680,4 +679,187 @@ def test_app_extension_and_usage_retries_count_once(parent_credentials):
         assert first.status_code == retry.status_code == 201
         assert retry.json() == {**first.json(), "replayed": True}
         assert child.get("/usage-stats/").json()["total_seconds"] == 1817
+        assert parent.delete(f"/children/{profile['id']}").status_code == 200
+
+
+def test_rule_writes_normalize_app_names_and_preserve_legacy_blocks(parent_credentials):
+    with (
+        TestClient(main.app, headers=basic(parent_credentials)) as parent,
+        TestClient(main.app) as agent,
+    ):
+        assert parent.post("/curfew/", json={"bedtime": "00:00", "wakeup_time": "00:00"}).status_code == 200
+        profile, _ = enroll(parent, agent, "Rules and aliases", "mmt-rule-aliases")
+        rule = {"rule_type": "APP", "target_value": "mmt-test-app", "action": "ALLOW"}
+        original = parent.post("/rules/", json=rule).json()
+        updated = parent.post("/rules/", json={**rule, "target_value": "MMT-Test-App.exe", "action": "BLOCK"})
+        assert updated.status_code == 201, updated.text
+        assert updated.json()["id"] == original["id"]
+        assert agent.post("/check-permission/", json={"target": "mmt-test-app.exe", "rule_type": "APP"}).json()["allowed"] is False
+
+        with database.SessionLocal() as db:
+            db.add_all([
+                models.AppWebRule(id="legacy-A", rule_type="APP", target_value="legacy-app", action="ALLOW"),
+                models.AppWebRule(id="legacy-B", rule_type="APP", target_value="legacy-app.exe", action="BLOCK"),
+            ])
+            db.commit()
+        legacy = [r for r in agent.get("/rules/").json() if r["target_value"].startswith("legacy-app")]
+        assert len(legacy) == 1
+        assert legacy[0]["action"] == "BLOCK"
+        assert parent.post("/rules/", json={**rule, "target_value": "legacy-app", "action": "ALLOW"}).status_code == 201
+        assert agent.post("/check-permission/", json={"target": "legacy-app.exe", "rule_type": "APP"}).json()["allowed"] is True
+        assert parent.delete(f"/children/{profile['id']}").status_code == 200
+
+
+def test_child_report_limits_are_scoped_and_do_not_change_rule_actions(parent_credentials):
+    with (
+        TestClient(main.app, headers=basic(parent_credentials)) as parent,
+        TestClient(main.app) as first_agent,
+        TestClient(main.app) as second_agent,
+    ):
+        assert parent.post("/curfew/", json={"bedtime": "00:00", "wakeup_time": "00:00"}).status_code == 200
+        first, _ = enroll(parent, first_agent, "Scoped limit A", "mmt-scoped-limit-a")
+        second, _ = enroll(parent, second_agent, "Scoped limit B", "mmt-scoped-limit-b")
+        url = f"/children/{first['id']}/rule-limit/"
+        rule = {"rule_type": "WEBSITE", "target_value": "scoped-limit.example", "time_limit_minutes": 30}
+        permission = {"rule_type": "WEBSITE", "target": "scoped-limit.example"}
+
+        assert parent.post("/rules/", json={**rule, "action": "ASK"}).status_code == 201
+        patch = parent.patch(url, json={**rule, "time_limit_minutes": 15})
+        assert patch.status_code == 200, patch.text
+        assert patch.json()["action"] == "ASK"
+        assert patch.json()["device_id"] == first["device"]["id"]
+        assert first_agent.patch(url, json=rule).status_code == 401
+        assert first_agent.post("/check-permission/", json=permission).json()["requires_permission"]
+        assert second_agent.post("/check-permission/", json=permission).json()["requires_permission"]
+
+        assert parent.post("/rules/", json={**rule, "action": "ALLOW"}).status_code == 201
+        for client, expected_limit in ((first_agent, 15), (second_agent, 30)):
+            assert client.post("/check-permission/", json=permission).json()["time_limit_minutes"] == expected_limit
+
+        assert parent.post("/rules/", json={**rule, "action": "BLOCK"}).status_code == 201
+        assert parent.patch(url, json={**rule, "time_limit_minutes": 0}).json()["action"] == "BLOCK"
+        for client in (first_agent, second_agent):
+            assert client.post("/check-permission/", json=permission).json()["allowed"] is False
+        for profile in (first, second):
+            assert parent.delete(f"/children/{profile['id']}").status_code == 200
+
+
+def test_ordinary_permissions_do_not_shorten_existing_limits(parent_credentials):
+    with (
+        TestClient(main.app, headers=basic(parent_credentials)) as parent,
+        TestClient(main.app) as agent,
+    ):
+        assert parent.post("/curfew/", json={"bedtime": "00:00", "wakeup_time": "00:00"}).status_code == 200
+        profile, _ = enroll(parent, agent, "Existing limits", "mmt-existing-limits")
+        for rule_type, target, limit in (
+            ("WEBSITE", "existing-limit.example", 60), ("WEBSITE", "unlimited-rule.example", 0),
+            ("APP", "mmt-existing-limit", 60), ("APP", "mmt-unlimited-rule", 0),
+        ):
+            assert parent.post("/rules/", json={
+                "rule_type": rule_type, "target_value": target, "action": "ALLOW", "time_limit_minutes": limit,
+            }).status_code == 201
+            request_type = "PERMISSION_WEB" if rule_type == "WEBSITE" else "PERMISSION_APP"
+            requested = agent.post("/requests/", json={
+                "request_type": request_type, "target_detail": target, "requested_minutes": 15,
+            })
+            assert requested.status_code == 201, requested.text
+            approved = parent.patch(f"/requests/{requested.json()['id']}", json={"status": "APPROVED"})
+            assert approved.status_code == 200, approved.text
+            result = agent.post("/check-permission/", json={"target": target, "rule_type": rule_type}).json()
+            assert result["allowed"] and result["time_limit_minutes"] == limit
+        assert parent.delete(f"/children/{profile['id']}").status_code == 200
+
+
+def test_removing_every_rule_keeps_the_policy_empty_until_reset(parent_credentials):
+    with TestClient(main.app, headers=basic(parent_credentials)) as parent:
+        assert parent.post("/reset/rules").status_code == 200
+        rules = parent.get("/rules/").json()
+        assert len(rules) == 4
+        for rule in rules:
+            assert parent.delete(f"/rules/{rule['id']}").status_code == 200
+        assert parent.get("/rules/").json() == []
+    with TestClient(main.app, headers=basic(parent_credentials)) as parent:
+        assert parent.get("/rules/").json() == []
+        assert parent.post("/reset/rules").status_code == 200
+        assert len(parent.get("/rules/").json()) == 4
+
+
+def test_website_names_starting_with_system_process_prefixes_still_count(parent_credentials):
+    with (
+        TestClient(main.app, headers=basic(parent_credentials)) as parent,
+        TestClient(main.app) as agent,
+        TestClient(main.app) as child,
+    ):
+        profile, credential = enroll(parent, agent, "System-like website", "mmt-system-like-domain")
+        device_id, secret = credential.split(".")
+        assert child.post("/children/login", headers={
+            "Authorization": f"Bearer {device_id}.{security.dashboard_key(secret)}",
+        }, json={"child_id": profile["id"], "pin": "2580"}).status_code == 200
+        token = child.get("/web-tracking/session").json()["token"]
+        headers = {"Authorization": f"Bearer {token}"}
+        tracked = child.post("/web-tracking/usage", headers=headers, json={
+            "host": "systemdesign.example", "duration_seconds": 35,
+        })
+        assert tracked.status_code == 201, tracked.text
+        assert tracked.json()["daily_used_seconds"] == 35
+
+        report = child.get("/usage-stats/").json()
+        assert report["total_seconds"] == 35
+        assert report["remaining_seconds"] == tracked.json()["daily_remaining"]
+        assert report["items"][0]["app_name"] == "systemdesign.example"
+        assert report["items"][0]["rule_type"] == "WEBSITE"
+        assert parent.delete(f"/children/{profile['id']}").status_code == 200
+
+
+def test_web_usage_from_previous_household_day_never_reduces_new_budget(parent_credentials, monkeypatch):
+    from datetime import datetime, timedelta
+    from uuid import uuid4
+    from zoneinfo import ZoneInfo
+
+    from app.services import curfew
+
+    midnight = datetime(2026, 12, 7, tzinfo=ZoneInfo("Asia/Ho_Chi_Minh"))
+    instant = midnight - timedelta(seconds=1)
+
+    def clock(timezone_name):
+        return instant.astimezone(ZoneInfo(timezone_name))
+
+    monkeypatch.setattr(main, "curfew_clock", clock)
+    monkeypatch.setattr(curfew, "curfew_clock", clock)
+    with (
+        TestClient(main.app, headers=basic(parent_credentials)) as parent,
+        TestClient(main.app) as agent,
+        TestClient(main.app) as child,
+    ):
+        assert parent.post("/curfew/", json={
+            "bedtime": "00:00", "wakeup_time": "00:00", "timezone": "Asia/Ho_Chi_Minh",
+        }).status_code == 200
+        profile, credential = enroll(parent, agent, "Midnight website", "mmt-midnight-website")
+        device_id, secret = credential.split(".")
+        assert child.post("/children/login", headers={
+            "Authorization": f"Bearer {device_id}.{security.dashboard_key(secret)}",
+        }, json={"child_id": profile["id"], "pin": "2580"}).status_code == 200
+        session = child.get("/web-tracking/session").json()
+        headers = {"Authorization": f"Bearer {session['token']}"}
+        assert session["usage_day"] == "2026-12-06"
+        assert session["usage_day_start_ms"] == int((midnight - timedelta(days=1)).timestamp() * 1000)
+        assert session["usage_day_end_ms"] == int(midnight.timestamp() * 1000)
+
+        batch = {
+            "host": "midnight-website.example", "duration_seconds": 10,
+            "usage_day": "2026-12-06", "event_id": str(uuid4()),
+        }
+        assert child.post("/web-tracking/usage", headers=headers, json=batch).json()["recorded_seconds"] == 10
+        instant = midnight
+        policy = child.get("/web-tracking/policy", headers=headers).json()
+        assert policy["usage_day"] == "2026-12-07"
+        for old_id in (batch["event_id"], str(uuid4())):
+            late = child.post("/web-tracking/usage", headers=headers, json={**batch, "event_id": old_id})
+            assert late.status_code == 201, late.text
+            assert late.json()["stale"]
+            assert late.json()["recorded_seconds"] == late.json()["daily_used_seconds"] == 0
+            assert late.json()["daily_remaining"] == 120 * 60
+        new_batch = {**batch, "usage_day": policy["usage_day"], "event_id": str(uuid4())}
+        assert child.post("/web-tracking/usage", headers=headers, json=new_batch).json()["recorded_seconds"] == 10
+        assert child.get("/usage-stats/").json()["total_seconds"] == 10
         assert parent.delete(f"/children/{profile['id']}").status_code == 200

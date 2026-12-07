@@ -79,13 +79,15 @@ def classify_item(name: str, *, is_web: bool | None = None) -> dict:
         "is_educational": False
     }
 
-    if not name or is_system_process(name):
+    if not name:
         return default_result
 
     name = name.lower().strip()
     host = normalize_host(name)
     if is_web is None:
         is_web = bool(host) and not host.endswith((".exe", ".app", ".bin"))
+    if not is_web and is_system_process(name):
+        return default_result
     web_tag = None
     if is_web:
         if host and is_adult_host(host):

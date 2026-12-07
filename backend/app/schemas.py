@@ -1,6 +1,6 @@
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from typing import Annotated, Literal, Optional, List
-from datetime import datetime
+from datetime import date, datetime
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -21,6 +21,7 @@ class WebHost(BaseModel):
 class WebUsageCreate(WebHost):
     duration_seconds: int = Field(ge=1, le=120)
     event_id: UUID | None = None
+    usage_day: date | None = None
 
 
 class CheckPermissionRequest(BaseModel):
@@ -99,14 +100,21 @@ class UsageStatsResponse(BaseModel): #default
 
 # Schemas cho Quy tắc cho phép / chặn Web và App
 class AppWebRuleCreate(BaseModel):
-    rule_type: str # 'APP' hoặc 'WEBSITE'
+    rule_type: Literal["APP", "WEBSITE"]
     target_value: str
     action: Optional[Literal["ALLOW", "ASK", "BLOCK"]] = "ALLOW"
     time_limit_minutes: Optional[int] = Field(default=60, ge=0, le=1440)
 
 class SetLimitRequest(BaseModel):
     target_name: str
-    time_limit_minutes: int
+    time_limit_minutes: int = Field(ge=0, le=1440)
+
+
+class ChildRuleLimitRequest(BaseModel):
+    rule_type: Literal["APP", "WEBSITE"]
+    target_value: str = Field(min_length=1, max_length=255)
+    time_limit_minutes: int = Field(ge=0, le=1440)
+
 
 class AppWebRuleResponse(BaseModel):
     id: str

@@ -81,16 +81,15 @@ ADULT_BLOCK_DOMAINS = frozenset(host for host in ADULT_HOSTS if "." in host)
 
 
 def blocked_hosts_for_agent(rules):
-    """Apply the device's effective website rules to the Agent's default block list."""
-    blocked = set(DEFAULT_BLOCKED_HOSTS)
+    """Apply the device's current website policy and the built-in adult filter."""
+    blocked = set(ADULT_BLOCK_DOMAINS)
     for rule in rules:
         if rule["rule_type"] != "WEBSITE":
             continue
         host = normalize_host(rule["target_value"])
         if not host:
             continue
-        if rule["action"] == "BLOCK" or is_adult_host(host):
+        if (rule["action"] == "BLOCK" or is_adult_host(host)
+                or (rule["action"] == "ASK" and host in DEFAULT_BLOCKED_HOSTS)):
             blocked.add(host)
-        elif rule["action"] == "ALLOW":
-            blocked.discard(host)
-    return blocked | ADULT_BLOCK_DOMAINS
+    return blocked

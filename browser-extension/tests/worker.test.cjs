@@ -25,6 +25,7 @@ function fakeBrowser(policy, { loseFirstResponse = false } = {}) {
     let page = { id: 4, url: origin + "/child/" };
     let activity = "active";
     let focused = true;
+    let waitForPolicy;
 
     const chrome = {
         runtime: {
@@ -32,7 +33,11 @@ function fakeBrowser(policy, { loseFirstResponse = false } = {}) {
             onMessage: event("message"), onInstalled: event("installed"), onStartup: event("startup"),
         },
         alarms: { get: async () => null, create: async () => {}, onAlarm: event("alarm") },
-        windows: { getLastFocused: async () => ({ focused, id: 1 }), onFocusChanged: event("focus") },
+        windows: {
+            WINDOW_ID_NONE: -1,
+            getLastFocused: async () => ({ focused, id: 1 }),
+            onFocusChanged: event("focus"),
+        },
         idle: { queryState: async () => activity, setDetectionInterval() {}, onStateChanged: event("idle") },
         storage: { session: {
             get: async key => ({ [key]: structuredClone(storage[key]) }),
@@ -40,7 +45,7 @@ function fakeBrowser(policy, { loseFirstResponse = false } = {}) {
             remove: async key => { delete storage[key]; },
         }},
         tabs: {
-            query: async () => [page], get: async () => page,
+            query: async () => [{ windowId: 1, ...page }], get: async () => page,
             update: async (id, { url }) => { writes.push(url); page = { id, url }; },
             onActivated: event("activated"), onUpdated: event("updated"), onRemoved: event("removed"),
         },
@@ -57,6 +62,11 @@ function fakeBrowser(policy, { loseFirstResponse = false } = {}) {
             if (url === extensionOrigin + "adult-rules.json") return { json: async () => adultRules };
             assert.equal(options.headers.Authorization, "Bearer " + token);
             if (url === origin + "/web-tracking/policy") {
+                if (waitForPolicy) {
+                    const wait = waitForPolicy;
+                    waitForPolicy = null;
+                    await wait();
+                }
                 return { ok: true, json: async () => structuredClone(policy) };
             }
             const payload = JSON.parse(options.body);
@@ -91,6 +101,20 @@ function fakeBrowser(policy, { loseFirstResponse = false } = {}) {
         setActivity: state => { activity = state; },
         setFocus: active => { focused = active; },
         advance: ms => { now += ms; },
+        restart: () => {
+            for (const key of Object.keys(storage)) delete storage[key];
+            handlers.startup();
+        },
+        delayNextPolicy: () => {
+            let started, release;
+            const requested = new Promise(resolve => { started = resolve; });
+            const delayed = new Promise(resolve => { release = resolve; });
+            waitForPolicy = () => {
+                started();
+                return delayed;
+            };
+            return { requested, release };
+        },
         settle: () => vm.runInContext("work", context),
         message: (value, sender) => new Promise(resolve => handlers.message(value, sender, resolve)),
         connect: () => new Promise(resolve => handlers.message({
@@ -157,6 +181,21 @@ test("the worker records ordinary websites and redirects the active tab when its
     assert.deepEqual(browser.writes, [extensionOrigin + "blocked.html?kind=expired&host=lesson.example"]);
 });
 
+test("reconnecting after restart removes old rules even when only packaged rules are needed", async () => {
+    const policy = { targets: [], restriction: "curfew", blocked: ["blocked.example"] };
+    const browser = fakeBrowser(policy);
+    assert.equal((await browser.connect()).connected, true);
+    assert(browser.rules().some(rule => rule.id === 1001));
+
+    policy.restriction = null;
+    policy.blocked = [];
+    browser.restart();
+    await browser.settle();
+    assert(browser.rules().some(rule => rule.id === 1000));
+    assert.equal((await browser.connect()).connected, true);
+    assert(browser.rules().every(rule => rule.id < 200));
+});
+
 
 test("only the foreground tab is counted across connection renewals, blur and lock", async () => {
     const browser = fakeBrowser({ targets: [], track_unrestricted: true });
@@ -180,6 +219,30 @@ test("only the foreground tab is counted across connection renewals, blur and lo
     browser.handlers.alarm({ name: "mmt-web-usage" });
     await browser.settle();
     assert.equal(browser.reports.length, 1);
+});
+
+test("a delayed policy refresh preserves the timing of queued focus changes", async () => {
+    const browser = fakeBrowser({ targets: [], track_unrestricted: true });
+    await browser.connect();
+    const delay = browser.delayNextPolicy();
+    browser.navigate("https://lesson.example/");
+    browser.handlers.activated();
+    await delay.requested;
+    browser.advance(1000);
+    browser.setFocus(false);
+    browser.handlers.focus(-1);
+    browser.advance(3500);
+    browser.setFocus(true);
+    browser.handlers.focus(1);
+    delay.release();
+    await browser.settle();
+    assert.deepEqual(browser.reports.map(report => report.duration_seconds), [1]);
+
+    browser.advance(2000);
+    browser.setFocus(false);
+    browser.handlers.focus(-1);
+    await browser.settle();
+    assert.deepEqual(browser.reports.map(report => report.duration_seconds), [1, 2]);
 });
 
 
@@ -268,4 +331,32 @@ test("a web retry reuses the same event ID and duration even when more time accr
     await browser.settle();
     assert.equal(browser.reports[2].duration_seconds, 4);
     assert.notEqual(browser.reports[2].event_id, browser.reports[0].event_id);
+});
+
+test("failed usage from the previous day is excluded and only the new day portion is sent", async () => {
+    const policy = {
+        targets: [], track_unrestricted: true,
+        usage_day: "2026-12-07", usage_day_start_ms: 0, usage_day_end_ms: 11_000,
+    };
+    const browser = fakeBrowser(policy, { loseFirstResponse: true });
+    browser.navigate("https://lesson.example/");
+    await browser.connect();
+
+    browser.advance(7000);
+    browser.handlers.alarm({ name: "mmt-web-usage" });
+    await browser.settle();
+    assert.equal(browser.reports[0].duration_seconds, 7);
+    assert.equal(browser.reports[0].usage_day, "2026-12-07");
+
+    browser.advance(6000);
+    Object.assign(policy, {
+        usage_day: "2026-12-08", usage_day_start_ms: 11_000, usage_day_end_ms: 86_411_000,
+    });
+    browser.setFocus(false);
+    browser.handlers.focus(-1);
+    await browser.settle();
+    assert.equal(browser.reports.length, 2);
+    assert.equal(browser.reports[1].duration_seconds, 3);
+    assert.equal(browser.reports[1].usage_day, "2026-12-08");
+    assert.notEqual(browser.reports[1].event_id, browser.reports[0].event_id);
 });

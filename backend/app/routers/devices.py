@@ -274,11 +274,7 @@ def get_devices(
         .all()
     )
 
-    # ConnectionManager stores WebSocket -> device_id.
-    # Therefore, connected IDs must be checked in .values().
-    connected_device_ids = set(
-        manager.active_connections.values()
-    )
+    connected_device_ids = manager.get_device_ids(role="agent")
 
     results = []
 
@@ -298,15 +294,12 @@ def get_devices(
             if child:
                 child_name = child.name
 
-        current_status = device.status
-
-        if (
-            device.device_hwid in connected_device_ids
-            or device.id in connected_device_ids
-        ):
+        if device.device_hwid in connected_device_ids:
             current_status = "ONLINE_WAN"
         elif not device.is_paired:
             current_status = "PENDING_PAIR"
+        else:
+            current_status = "OFFLINE"
 
         results.append(
             schemas.DeviceResponse(
@@ -404,6 +397,7 @@ async def delete_device(
     hwid = device.device_hwid
     db.query(models.TimeLimit).filter(models.TimeLimit.device_id == device.id).delete()
     db.query(models.AppWebRule).filter(models.AppWebRule.device_id == device.id).delete()
+    db.query(models.DeviceRuleLimit).filter(models.DeviceRuleLimit.device_id == device.id).delete()
 
     db.delete(device)
     db.commit()
