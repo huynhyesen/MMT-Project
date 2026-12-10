@@ -1,10 +1,10 @@
 const enrollment = new URLSearchParams(location.hash.slice(1)).get("device");
 if (enrollment) {
-    sessionStorage.setItem("mmtEnrollment", enrollment);
+    sessionStorage.setItem("childEnrollment", enrollment);
     history.replaceState(null, "", location.pathname + location.search);
 }
 function enrollmentHeaders() {
-    return { Authorization: "Bearer " + (sessionStorage.getItem("mmtEnrollment") || "") };
+    return { Authorization: "Bearer " + (sessionStorage.getItem("childEnrollment") || "") };
 }
 let socketRetry;
 
@@ -22,7 +22,7 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
         let alert5Shown = false;
 
         // --- HỆ THỐNG ÂM THANH THÔNG BÁO "TING" & DESKTOP NOTIFICATION ---
-        let soundEnabled = localStorage.getItem("mmt_child_sound") !== "false";
+        let soundEnabled = localStorage.getItem("child_sound") !== "false";
 
         function updateSoundUI() {
             const btn = document.getElementById("btn-sound-toggle");
@@ -43,7 +43,7 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
 
         function toggleSound() {
             soundEnabled = !soundEnabled;
-            localStorage.setItem("mmt_child_sound", soundEnabled ? "true" : "false");
+            localStorage.setItem("child_sound", soundEnabled ? "true" : "false");
             updateSoundUI();
             if (soundEnabled) {
                 playNotificationSound('success');
@@ -559,13 +559,13 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
         let webTrackingAttempt = null;
         let webTrackingRequestId = 0;
         const webTrackingMessages = {
-            pending: "Đang kết nối với tiện ích MMT…",
-            connected: "Tiện ích MMT đang lọc web và đếm giờ trong hồ sơ trình duyệt này.",
-            unconfigured: "Mở tùy chọn của tiện ích MMT để xác nhận địa chỉ máy chủ phụ huynh.",
-            "origin-mismatch": "Địa chỉ máy chủ đã thay đổi. Nhờ phụ huynh cập nhật địa chỉ trong tùy chọn của tiện ích MMT.",
+            pending: "Đang kết nối với tiện ích lọc web…",
+            connected: "Tiện ích đang lọc web và đếm giờ trong hồ sơ trình duyệt này.",
+            unconfigured: "Mở tùy chọn của tiện ích lọc web để xác nhận địa chỉ máy chủ phụ huynh.",
+            "origin-mismatch": "Địa chỉ máy chủ đã thay đổi. Nhờ phụ huynh cập nhật địa chỉ trong tùy chọn tiện ích.",
             "session-expired": "Phiên theo dõi web đã hết hạn. Đang thử kết nối lại.",
-            unavailable: "Chưa kết nối được tiện ích MMT. Dashboard sẽ tự thử lại.",
-            "not-detected": "Cài hoặc bật tiện ích MMT trên Chrome hoặc Edge để lọc web và đếm giờ.",
+            unavailable: "Chưa kết nối được tiện ích lọc web. Góc Của Con sẽ tự thử lại.",
+            "not-detected": "Cài hoặc bật tiện ích Theo dõi và lọc web trên Chrome hoặc Edge.",
         };
 
         function showWebTrackingStatus(state) {
@@ -581,7 +581,7 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
             showWebTrackingStatus(state);
         }
 
-        window.addEventListener("mmt-web-connect-result", event => {
+        window.addEventListener("web-tracking-connect-result", event => {
             const attempt = webTrackingAttempt;
             const result = event.detail;
             if (!attempt || result?.requestId !== attempt.id) return;
@@ -605,7 +605,7 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
                 }
                 const { token } = await response.json();
                 if (webTrackingAttempt !== attempt) return;
-                window.dispatchEvent(new CustomEvent("mmt-web-connect", { detail: { token, requestId: attempt.id } }));
+                window.dispatchEvent(new CustomEvent("web-tracking-connect", { detail: { token, requestId: attempt.id } }));
                 if (webTrackingAttempt !== attempt) return;
                 if (attempt.received) {
                     attempt.timeout = setTimeout(() => finishWebTracking(attempt, "unavailable"), 30000);

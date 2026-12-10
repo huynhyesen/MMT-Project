@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ========================================================
-#       MMT PARENTAL CONTROL - TRỢ LÝ AN TOÀN MÁY CON
+#       TRỢ LÝ AN TOÀN MÁY CON
 # ========================================================
 
 set -u
@@ -102,7 +102,7 @@ fi
 cleanup() {
     local status=$?
     if ! "$VENV_PYTHON" -c "from agent.blocker import unblock_all_websites; raise SystemExit(0 if unblock_all_websites() else 1)"; then
-        echo "[LỖI] Chưa gỡ được mục MMT trong file hosts."
+        echo "[LỖI] Chưa gỡ được các mục chặn của ứng dụng trong tệp hosts."
         if [ "$status" -eq 0 ]; then
             exit 1
         fi

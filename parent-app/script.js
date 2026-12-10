@@ -1,7 +1,7 @@
 let selectedChildId = null;
 function consoleFetch(url, options = {}) {
     const headers = new Headers(options.headers);
-    headers.set("X-MMT-Console", "parent");
+    headers.set("X-Parent-Console", "parent");
     return fetch(url, { ...options, headers });
 }
 
@@ -17,7 +17,7 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
         let currentActiveTab = 'overview';
 
         // --- HỆ THỐNG ÂM THANH THÔNG BÁO "TING" & DESKTOP NOTIFICATION ---
-        let soundEnabled = localStorage.getItem("mmt_parent_sound") !== "false";
+        let soundEnabled = localStorage.getItem("parent_sound") !== "false";
 
         function updateSoundUI() {
             const btn = document.getElementById("btn-sound-toggle");
@@ -38,7 +38,7 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
 
         function toggleSound() {
             soundEnabled = !soundEnabled;
-            localStorage.setItem("mmt_parent_sound", soundEnabled ? "true" : "false");
+            localStorage.setItem("parent_sound", soundEnabled ? "true" : "false");
             updateSoundUI();
             if (soundEnabled) {
                 playNotificationSound('ting');

@@ -21,7 +21,7 @@ PAIRING_CODE_TTL_MINUTES = 10
 
 def generate_pairing_code() -> str:
     """Generate a short-lived, single-use enrollment code."""
-    return f"MMT-{secrets.token_hex(6).upper()}"
+    return secrets.token_hex(6).upper()
 
 
 def _generate_unique_pairing_code(db: Session) -> str:

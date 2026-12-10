@@ -12,8 +12,8 @@ from starlette.requests import HTTPConnection
 from . import database, models
 
 
-PARENT_COOKIE = "mmt_parent"
-CHILD_COOKIE = "mmt_child"
+PARENT_COOKIE = "parent_session"
+CHILD_COOKIE = "child_session"
 
 
 def _sign(secret, purpose):
@@ -61,11 +61,11 @@ def _valid_session(token, secret, purpose):
 
 
 def parent_session(connection: HTTPConnection):
-    password = os.getenv("MMT_PARENT_PASSWORD", "")
+    password = os.getenv("PARENT_PASSWORD", "")
     if not password:
         return None
     session = connection.cookies.get(PARENT_COOKIE, "")
-    if _valid_session(session, password, "mmt-parent-session"):
+    if _valid_session(session, password, "parent-session"):
         return session
     scheme, _, credential = connection.headers.get("authorization", "").partition(" ")
     if scheme.lower() == "basic":
@@ -74,7 +74,7 @@ def parent_session(connection: HTTPConnection):
         except ValueError:
             return None
         if secrets.compare_digest(supplied, f"parent:{password}".encode()):
-            return _session_token(password, "mmt-parent-session")
+            return _session_token(password, "parent-session")
     return None
 
 
@@ -85,15 +85,15 @@ def same_origin(connection: HTTPConnection):
 
 
 def dashboard_key(device_token):
-    return _sign(device_token, "mmt-dashboard-enrollment")
+    return _sign(device_token, "dashboard-enrollment")
 
 
 def dashboard_session(device):
-    return f"{device.id}.{_session_token(device.pairing_token, 'mmt-child-session')}"
+    return f"{device.id}.{_session_token(device.pairing_token, 'child-session')}"
 
 
 def web_tracking_token(device):
-    return f"{device.id}.{_session_token(device.pairing_token, 'mmt-web-tracking')}"
+    return f"{device.id}.{_session_token(device.pairing_token, 'web-tracking')}"
 
 
 def resolve_device(connection: HTTPConnection, *, enrollment=False, agent_only=False, child_only=False, web_tracking=False):
@@ -109,12 +109,12 @@ def resolve_device(connection: HTTPConnection, *, enrollment=False, agent_only=F
         if not device or not device.is_paired or not device.pairing_token or not device.child_profile_id:
             return None
         if web_tracking:
-            valid = _valid_session(key, device.pairing_token, "mmt-web-tracking")
+            valid = _valid_session(key, device.pairing_token, "web-tracking")
         elif enrollment:
             valid = secrets.compare_digest(key.encode(), dashboard_key(device.pairing_token).encode())
         elif key and not child_only:
             valid = secrets.compare_digest(key.encode(), device.pairing_token.encode())
         else:
             session = connection.cookies.get(CHILD_COOKIE, "").partition(".")[2]
-            valid = device_id == child_id and _valid_session(session, device.pairing_token, "mmt-child-session")
+            valid = device_id == child_id and _valid_session(session, device.pairing_token, "child-session")
         return device if valid else None

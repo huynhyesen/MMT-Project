@@ -36,7 +36,7 @@ function dashboard(name, fetch) {
     const context = vm.createContext({
         window, fetch, AbortSignal, Headers, URLSearchParams, CustomEvent: DashboardEvent,
         location: { origin, hash: "" },
-        document: { getElementById, querySelectorAll: () => [], documentElement: { dataset: { mmtDashboard: name } } },
+        document: { getElementById, querySelectorAll: () => [], documentElement: { dataset: { dashboard: name } } },
         localStorage: { getItem: () => null },
         setInterval() {},
         setTimeout() {},

@@ -30,7 +30,7 @@ def start_tray_companion(backend_url: str = "http://127.0.0.1:8008") -> Optional
 
             root = tk.Tk()
             _tray_root = root
-            root.title("MMT Companion")
+            root.title("Góc Của Con")
             root.overrideredirect(True) # Bỏ viền cửa sổ chuẩn để làm widget thanh mảnh
             root.attributes("-topmost", True)
             root.configure(bg="#0f172a")
@@ -48,7 +48,7 @@ def start_tray_companion(backend_url: str = "http://127.0.0.1:8008") -> Optional
             frame = tk.Frame(root, bg="#1e293b", bd=1, relief="solid", padx=8, pady=4)
             frame.pack(fill="both", expand=True)
 
-            status_var = tk.StringVar(value="🛡️ MMT: Đang nạp...")
+            status_var = tk.StringVar(value="🛡️ Đang tải thời gian...")
             label = tk.Label(
                 frame, 
                 textvariable=status_var, 
@@ -101,16 +101,16 @@ def start_tray_companion(backend_url: str = "http://127.0.0.1:8008") -> Optional
                         rem_sec = data.get("remaining_seconds", 0)
                         rem_min = rem_sec // 60
                         if rem_sec <= 0:
-                            status_var.set("⏰ MMT: Hết giờ!")
+                            status_var.set("⏰ Hết giờ!")
                             label.configure(fg="#f43f5e")
                         elif rem_min < 15:
-                            status_var.set(f"🟡 MMT: Còn {rem_min} phút")
+                            status_var.set(f"🟡 Còn {rem_min} phút")
                             label.configure(fg="#fbbf24")
                         else:
                             hours = rem_min // 60
                             mins = rem_min % 60
                             time_str = f"{hours}h{mins}p" if hours > 0 else f"{mins}p"
-                            status_var.set(f"🛡️ MMT: Còn {time_str}")
+                            status_var.set(f"🛡️ Còn {time_str}")
                             label.configure(fg="#38bdf8")
                 except Exception:
                     pass

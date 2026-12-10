@@ -59,7 +59,7 @@ def dashboard_enrollment(config=None):
     device_id, _, token = config.get("device_credential", "").partition(".")
     if not token:
         return None
-    key = hmac.digest(token.encode(), b"mmt-dashboard-enrollment", "sha256").hex()
+    key = hmac.digest(token.encode(), b"dashboard-enrollment", "sha256").hex()
     return f"{device_id}.{key}"
 
 
@@ -123,7 +123,7 @@ def fetch_parent_config(hwid: str, backend_http: str = "http://127.0.0.1:8008") 
 
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "--pair":
-        code = sys.argv[2] if len(sys.argv) > 2 else input("Nhập mã ghép nối từ Phụ huynh (VD: MMT-8842): ")
+        code = sys.argv[2] if len(sys.argv) > 2 else input("Nhập mã ghép nối hiển thị trên Trạm Phụ Huynh: ")
         server = sys.argv[3] if len(sys.argv) > 3 else "http://127.0.0.1:8008"
         pair_with_backend(code, server)
     else:

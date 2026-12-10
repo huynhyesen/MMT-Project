@@ -48,7 +48,7 @@ def additional_adult_hosts():
     if now < _next_domain_check:
         return _additional_hosts
     _next_domain_check = now + 60
-    path = os.getenv("MMT_ADULT_DOMAINS_FILE")
+    path = os.getenv("ADULT_DOMAINS_FILE")
     if not path:
         return _additional_hosts
     try:

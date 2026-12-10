@@ -11,8 +11,8 @@ API_BASE = "http://127.0.0.1:8008"
 def send_api(endpoint, data=None, method="GET"):
     """Gửi HTTP request bằng urllib, tự động thử cổng 8008 và 8000."""
     global API_BASE
-    password = os.getenv("MMT_PARENT_PASSWORD") or simpledialog.askstring(
-        "MMT", "Mật khẩu phụ huynh", show="*", parent=root
+    password = os.getenv("PARENT_PASSWORD") or simpledialog.askstring(
+        "Trạm Phụ Huynh", "Mật khẩu phụ huynh", show="*", parent=root
     )
     if not password:
         return None, "Cần mật khẩu phụ huynh."
@@ -30,7 +30,7 @@ def send_api(endpoint, data=None, method="GET"):
             )
             with urllib.request.urlopen(req, timeout=2) as resp:
                 API_BASE = base
-                os.environ["MMT_PARENT_PASSWORD"] = password
+                os.environ["PARENT_PASSWORD"] = password
                 return json.loads(resp.read().decode("utf-8")), None
         except urllib.error.HTTPError as error:
             try:

@@ -208,7 +208,7 @@ async def authorize_request(request: Request, call_next):
         if request.state.device:
             return await call_next(request)
         return JSONResponse({"detail": "Hãy mở dashboard từ Agent đã ghép nối."}, status_code=401)
-    parent_console = request.headers.get("x-mmt-console") == "parent"
+    parent_console = request.headers.get("x-parent-console") == "parent"
     if not parent_console and ((method, path) in DEVICE_API or (method == "GET" and path.startswith("/devices/") and path.endswith("/config"))):
         request.state.device = security.resolve_device(
             request, agent_only=path.endswith("/config")
@@ -217,9 +217,9 @@ async def authorize_request(request: Request, call_next):
             return await call_next(request)
     parent = security.parent_session(request)
     if not parent:
-        if not os.getenv("MMT_PARENT_PASSWORD"):
-            return JSONResponse({"detail": "Cần cấu hình MMT_PARENT_PASSWORD trên máy chủ."}, status_code=503)
-        headers = {"WWW-Authenticate": 'Basic realm="MMT Parent"'} if path == "/parent" else {}
+        if not os.getenv("PARENT_PASSWORD"):
+            return JSONResponse({"detail": "Cần cấu hình PARENT_PASSWORD trên máy chủ."}, status_code=503)
+        headers = {"WWW-Authenticate": 'Basic realm="Parent Dashboard"'} if path == "/parent" else {}
         return JSONResponse({"detail": "Cần xác thực phụ huynh."}, status_code=401, headers=headers)
     response = await call_next(request)
     if request.cookies.get(security.PARENT_COOKIE) != parent:
@@ -266,7 +266,7 @@ def read_root(request: Request):
         <head>
             <meta charset="UTF-8">
             <meta name="viewport" content="width=device-width, initial-scale=1.0">
-            <title>MMT - Hệ Thống Quản Lý Máy Tính Trẻ Em</title>
+            <title>Quản lý máy tính của trẻ</title>
             <link rel="stylesheet" href="/assets/portal.css">
             <link rel="stylesheet" href="/assets/dashboard.css">
         </head>
@@ -276,7 +276,7 @@ def read_root(request: Request):
                     🛡️
                 </div>
                 <div>
-                    <h1 class="text-2xl font-bold text-white">MMT Parental Control</h1>
+                    <h1 class="text-2xl font-bold text-white">Quản lý máy tính của trẻ</h1>
                     <p class="text-xs text-slate-400 mt-1">Cổng điều khiển tương thích Điện thoại, Máy tính bảng & Máy tính</p>
                 </div>
                 <div class="space-y-3">

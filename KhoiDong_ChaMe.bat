@@ -1,14 +1,14 @@
 @echo off
 setlocal EnableDelayedExpansion
 chcp 65001 >nul
-title MMT Parental Control - Khoi Dong May Cha Me
+title Trạm Phụ Huynh
 
 :: 0. Cố định thư mục làm việc về đúng thư mục chứa file .bat
 cd /d "%~dp0"
 cls
 
 echo ========================================================
-echo       MMT PARENTAL CONTROL - TRẠM ĐIỀU KHIỂN CHA MẸ
+echo       TRẠM PHỤ HUYNH
 echo ========================================================
 echo.
 

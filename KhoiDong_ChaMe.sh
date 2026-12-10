@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ========================================================
-#       MMT PARENTAL CONTROL - TRẠM ĐIỀU KHIỂN CHA MẸ
+#       TRẠM PHỤ HUYNH
 # ========================================================
 
 set -u
@@ -11,7 +11,7 @@ cd "$BASE_DIR" || exit 1
 VENV_PYTHON="$BASE_DIR/.venv/bin/python3"
 clear
 echo "========================================================"
-echo "      MMT PARENTAL CONTROL - TRẠM ĐIỀU KHIỂN CHA MẸ"
+echo "      TRẠM PHỤ HUYNH"
 echo "========================================================"
 echo ""
 

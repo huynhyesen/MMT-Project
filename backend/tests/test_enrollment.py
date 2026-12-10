@@ -34,14 +34,14 @@ def test_one_device_per_child_and_scoped_access(parent_credentials):
         TestClient(main.app) as child_browser,
     ):
         assert parent.post("/children/", json={"name": "Thiếu PIN"}).status_code == 422
-        first, credential = enroll(parent, first_agent, "An", "mmt-test-an")
-        second, _ = enroll(parent, second_agent, "Bình", "mmt-test-binh")
+        first, credential = enroll(parent, first_agent, "An", "test-an")
+        second, _ = enroll(parent, second_agent, "Bình", "test-binh")
         duplicate = parent.post("/devices/create", json={"child_profile_id": first["id"], "device_name": "Extra"})
         assert duplicate.status_code == 409
         assert child_browser.post("/reset/usage").status_code == 401
         assert first_agent.post("/control/lock").status_code == 401
-        assert first_agent.get("/devices/mmt-test-binh/config").status_code == 404
-        assert first_agent.get("/devices/mmt-test-an/config").status_code == 200
+        assert first_agent.get("/devices/test-binh/config").status_code == 404
+        assert first_agent.get("/devices/test-an/config").status_code == 200
         assert child_browser.get("/children/").status_code == 401
 
         device_id, token = credential.split(".")
@@ -76,7 +76,7 @@ def test_one_device_per_child_and_scoped_access(parent_credentials):
         with pytest.raises(WebSocketDisconnect):
             with child_browser.websocket_connect("/ws/agent/parent_dashboard"):
                 pytest.fail("A child must not enter the parent channel")
-        with first_agent.websocket_connect("/ws/relay/mmt-test-an") as socket:
+        with first_agent.websocket_connect("/ws/relay/test-an") as socket:
             socket.send_json({"type": "PING"})
             assert socket.receive_json()["type"] == "PONG"
             replaced = parent.post(f"/children/{first['id']}/pairing")
@@ -96,7 +96,7 @@ def test_admin_requires_configuration_and_same_origin(parent_credentials, monkey
         assert visitor.post("/reset/usage", headers={
             **basic(parent_credentials), "Origin": "https://another.example",
         }).status_code == 403
-        monkeypatch.delenv("MMT_PARENT_PASSWORD")
+        monkeypatch.delenv("PARENT_PASSWORD")
         assert visitor.get("/parent/").status_code == 503
 
 
@@ -107,7 +107,7 @@ def test_approved_web_usage_and_adult_blocking(parent_credentials):
         TestClient(main.app) as browser,
         TestClient(main.app) as extension,
     ):
-        child, credential = enroll(parent, agent, "Web test", "mmt-test-web")
+        child, credential = enroll(parent, agent, "Web test", "test-web")
         device_id, token = credential.split(".")
         enrollment = {"Authorization": f"Bearer {device_id}.{security.dashboard_key(token)}"}
         assert browser.get("/web-tracking/session").status_code == 401
@@ -216,7 +216,7 @@ def test_curfew_defaults_to_vietnam_and_honors_saved_timezone(parent_credentials
             TestClient(main.app) as agent,
             TestClient(main.app) as child,
         ):
-            profile, credential = enroll(parent, agent, "Curfew test", "mmt-test-curfew")
+            profile, credential = enroll(parent, agent, "Curfew test", "test-curfew")
             device_id, token = credential.split(".")
             assert child.post("/children/login", headers={
                 "Authorization": f"Bearer {device_id}.{security.dashboard_key(token)}",
@@ -243,7 +243,7 @@ def test_curfew_defaults_to_vietnam_and_honors_saved_timezone(parent_credentials
             assert agent.post("/check-permission/", json=website).json()["is_curfew"] is True
             schedule = {"bedtime": "00:55", "wakeup_time": "06:00"}
             assert parent.post("/curfew/", json=schedule).json()["timezone"] == "Asia/Tokyo"
-            with agent.websocket_connect("/ws/relay/mmt-test-curfew") as socket:
+            with agent.websocket_connect("/ws/relay/test-curfew") as socket:
                 result = parent.post("/curfew/", json={**schedule, "timezone": "Asia/Ho_Chi_Minh"})
                 assert result.status_code == 200, result.text
                 assert socket.receive_json() == {"type": "CURFEW_UPDATED", **result.json()}
@@ -261,7 +261,7 @@ def test_curfew_defaults_to_vietnam_and_honors_saved_timezone(parent_credentials
             assert stats["timezone"] == result.json()["timezone"]
             assert stats["server_time"] == result.json()["server_time"]
             assert browser_restriction() is None
-            assert agent.get("/devices/mmt-test-curfew/config").json()["bedtime"] == "00:55"
+            assert agent.get("/devices/test-curfew/config").json()["bedtime"] == "00:55"
             assert parent.get("/onboarding/config").json()["bedtime"] == "00:55"
 
             instant = datetime(2026, 11, 20, 17, 54, tzinfo=timezone.utc)
@@ -310,7 +310,7 @@ def test_report_labels_vnoi_and_previously_recorded_adult_usage(parent_credentia
         TestClient(main.app) as child,
         TestClient(main.app) as extension,
     ):
-        profile, credential = enroll(parent, agent, "Domain reporting test", "mmt-test-domain-report")
+        profile, credential = enroll(parent, agent, "Domain reporting test", "test-domain-report")
         device_id, token = credential.split(".")
         assert child.post("/children/login", headers={
             "Authorization": f"Bearer {device_id}.{security.dashboard_key(token)}",
@@ -370,7 +370,7 @@ def test_youtube_approval_counts_as_entertainment(parent_credentials, monkeypatc
             TestClient(main.app) as extension,
         ):
             assert parent.post("/curfew/", json={"bedtime": "00:00", "wakeup_time": "00:00"}).status_code == 200
-            profile, credential = enroll(parent, agent, "YouTube test", "mmt-youtube")
+            profile, credential = enroll(parent, agent, "YouTube test", "youtube")
             device_id, token = credential.split(".")
             enrollment = {"Authorization": f"Bearer {device_id}.{security.dashboard_key(token)}"}
             login = child_browser.post("/children/login", headers=enrollment, json={
@@ -381,7 +381,7 @@ def test_youtube_approval_counts_as_entertainment(parent_credentials, monkeypatc
             before = blocked_hosts_for_agent(agent.get("/rules/").json())
             assert "youtube.com" in before
             blocker.block_websites(before)
-            assert "127.0.0.1 youtube.com # MMT_BLOCK" in hosts_file.read_text()
+            assert "127.0.0.1 youtube.com # AGENT_BLOCK" in hosts_file.read_text()
 
             pending = child_browser.post("/requests/", json={
                 "request_type": "PERMISSION_WEB", "target_detail": "https://www.youtube.com/",
@@ -396,7 +396,7 @@ def test_youtube_approval_counts_as_entertainment(parent_credentials, monkeypatc
             assert before - after == {"youtube.com"}
             blocker.unblock_websites(before - after)
             blocker.block_websites(after)
-            assert "127.0.0.1 youtube.com # MMT_BLOCK" not in hosts_file.read_text()
+            assert "127.0.0.1 youtube.com # AGENT_BLOCK" not in hosts_file.read_text()
             assert manual_entry in hosts_file.read_text()
 
             target = {"target": "https://www.youtube.com/", "rule_type": "WEBSITE"}
@@ -447,7 +447,7 @@ def test_free_browsing_blocks_adult_domains_and_enforces_website_limits(parent_c
     monkeypatch.setattr(web_policy, "_next_domain_check", 0)
     feed = tmp_path / "adult-domains.txt"
     feed.write_text("example-filtered.test\n", encoding="utf-8")
-    monkeypatch.setenv("MMT_ADULT_DOMAINS_FILE", str(feed))
+    monkeypatch.setenv("ADULT_DOMAINS_FILE", str(feed))
 
     try:
         with (
@@ -457,7 +457,7 @@ def test_free_browsing_blocks_adult_domains_and_enforces_website_limits(parent_c
             TestClient(main.app) as extension,
         ):
             assert parent.post("/curfew/", json={"bedtime": "00:00", "wakeup_time": "00:00"}).status_code == 200
-            profile, credential = enroll(parent, agent, "Free browsing test", "mmt-free-browser")
+            profile, credential = enroll(parent, agent, "Free browsing test", "free-browser")
             device_id, token = credential.split(".")
             assert child.post("/children/login", headers={
                 "Authorization": f"Bearer {device_id}.{security.dashboard_key(token)}",
@@ -536,7 +536,7 @@ def test_suspected_content_warns_without_blocking_until_parent_decides(parent_cr
         TestClient(main.app) as agent,
         TestClient(main.app) as child,
     ):
-        profile, credential = enroll(parent, agent, "Metadata test", "mmt-metadata-test")
+        profile, credential = enroll(parent, agent, "Metadata test", "metadata-test")
         device_id, token = credential.split(".")
         assert child.post("/children/login", headers={
             "Authorization": f"Bearer {device_id}.{security.dashboard_key(token)}",
@@ -584,7 +584,7 @@ def test_approvals_expire_at_household_midnight_and_app_aliases_share_usage(pare
         assert parent.post("/curfew/", json={
             "bedtime": "00:00", "wakeup_time": "00:00", "timezone": "Asia/Ho_Chi_Minh",
         }).status_code == 200
-        profile, _ = enroll(parent, agent, "Daily approvals", "mmt-daily-approvals")
+        profile, _ = enroll(parent, agent, "Daily approvals", "daily-approvals")
         web = {"target": "daily-demo.example", "rule_type": "WEBSITE"}
         app = {"target": "WinWord.exe", "rule_type": "APP"}
         for target, rule_type, action in [
@@ -647,7 +647,7 @@ def test_app_extension_and_usage_retries_count_once(parent_credentials):
         TestClient(main.app) as child,
     ):
         assert parent.post("/curfew/", json={"bedtime": "00:00", "wakeup_time": "00:00"}).status_code == 200
-        profile, credential = enroll(parent, agent, "Retry test", "mmt-retry-fixture")
+        profile, credential = enroll(parent, agent, "Retry test", "retry-fixture")
         device_id, secret = credential.split(".")
         assert child.post("/children/login", headers={
             "Authorization": f"Bearer {device_id}.{security.dashboard_key(secret)}",
@@ -688,13 +688,13 @@ def test_rule_writes_normalize_app_names_and_preserve_legacy_blocks(parent_crede
         TestClient(main.app) as agent,
     ):
         assert parent.post("/curfew/", json={"bedtime": "00:00", "wakeup_time": "00:00"}).status_code == 200
-        profile, _ = enroll(parent, agent, "Rules and aliases", "mmt-rule-aliases")
-        rule = {"rule_type": "APP", "target_value": "mmt-test-app", "action": "ALLOW"}
+        profile, _ = enroll(parent, agent, "Rules and aliases", "rule-aliases")
+        rule = {"rule_type": "APP", "target_value": "test-app", "action": "ALLOW"}
         original = parent.post("/rules/", json=rule).json()
-        updated = parent.post("/rules/", json={**rule, "target_value": "MMT-Test-App.exe", "action": "BLOCK"})
+        updated = parent.post("/rules/", json={**rule, "target_value": "TEST-APP.exe", "action": "BLOCK"})
         assert updated.status_code == 201, updated.text
         assert updated.json()["id"] == original["id"]
-        assert agent.post("/check-permission/", json={"target": "mmt-test-app.exe", "rule_type": "APP"}).json()["allowed"] is False
+        assert agent.post("/check-permission/", json={"target": "test-app.exe", "rule_type": "APP"}).json()["allowed"] is False
 
         with database.SessionLocal() as db:
             db.add_all([
@@ -717,8 +717,8 @@ def test_child_report_limits_are_scoped_and_do_not_change_rule_actions(parent_cr
         TestClient(main.app) as second_agent,
     ):
         assert parent.post("/curfew/", json={"bedtime": "00:00", "wakeup_time": "00:00"}).status_code == 200
-        first, _ = enroll(parent, first_agent, "Scoped limit A", "mmt-scoped-limit-a")
-        second, _ = enroll(parent, second_agent, "Scoped limit B", "mmt-scoped-limit-b")
+        first, _ = enroll(parent, first_agent, "Scoped limit A", "scoped-limit-a")
+        second, _ = enroll(parent, second_agent, "Scoped limit B", "scoped-limit-b")
         url = f"/children/{first['id']}/rule-limit/"
         rule = {"rule_type": "WEBSITE", "target_value": "scoped-limit.example", "time_limit_minutes": 30}
         permission = {"rule_type": "WEBSITE", "target": "scoped-limit.example"}
@@ -750,10 +750,10 @@ def test_ordinary_permissions_do_not_shorten_existing_limits(parent_credentials)
         TestClient(main.app) as agent,
     ):
         assert parent.post("/curfew/", json={"bedtime": "00:00", "wakeup_time": "00:00"}).status_code == 200
-        profile, _ = enroll(parent, agent, "Existing limits", "mmt-existing-limits")
+        profile, _ = enroll(parent, agent, "Existing limits", "existing-limits")
         for rule_type, target, limit in (
             ("WEBSITE", "existing-limit.example", 60), ("WEBSITE", "unlimited-rule.example", 0),
-            ("APP", "mmt-existing-limit", 60), ("APP", "mmt-unlimited-rule", 0),
+            ("APP", "existing-limit", 60), ("APP", "unlimited-rule", 0),
         ):
             assert parent.post("/rules/", json={
                 "rule_type": rule_type, "target_value": target, "action": "ALLOW", "time_limit_minutes": limit,
@@ -790,7 +790,7 @@ def test_website_names_starting_with_system_process_prefixes_still_count(parent_
         TestClient(main.app) as agent,
         TestClient(main.app) as child,
     ):
-        profile, credential = enroll(parent, agent, "System-like website", "mmt-system-like-domain")
+        profile, credential = enroll(parent, agent, "System-like website", "system-like-domain")
         device_id, secret = credential.split(".")
         assert child.post("/children/login", headers={
             "Authorization": f"Bearer {device_id}.{security.dashboard_key(secret)}",
@@ -834,7 +834,7 @@ def test_web_usage_from_previous_household_day_never_reduces_new_budget(parent_c
         assert parent.post("/curfew/", json={
             "bedtime": "00:00", "wakeup_time": "00:00", "timezone": "Asia/Ho_Chi_Minh",
         }).status_code == 200
-        profile, credential = enroll(parent, agent, "Midnight website", "mmt-midnight-website")
+        profile, credential = enroll(parent, agent, "Midnight website", "midnight-website")
         device_id, secret = credential.split(".")
         assert child.post("/children/login", headers={
             "Authorization": f"Bearer {device_id}.{security.dashboard_key(secret)}",
@@ -870,7 +870,7 @@ def test_request_duration_comes_from_the_numeric_field(parent_credentials):
         TestClient(main.app, headers=basic(parent_credentials)) as parent,
         TestClient(main.app) as agent,
     ):
-        profile, _ = enroll(parent, agent, "Request duration", "mmt-request-duration")
+        profile, _ = enroll(parent, agent, "Request duration", "request-duration")
         assert agent.post("/requests/", json={
             "request_type": "TIME_EXTENSION", "reason_from_child": None,
         }).status_code == 422
@@ -895,7 +895,7 @@ def test_onboarding_applies_daily_limit_and_full_reset_restores_defaults(parent_
         TestClient(main.app, headers=basic(parent_credentials)) as parent,
         TestClient(main.app) as agent,
     ):
-        profile, _ = enroll(parent, agent, "Onboarding", "mmt-onboarding")
+        profile, _ = enroll(parent, agent, "Onboarding", "onboarding")
         assert parent.post("/curfew/", json={
             "bedtime": "00:00", "wakeup_time": "00:00", "timezone": "UTC",
         }).status_code == 200
@@ -944,7 +944,7 @@ def test_browser_policy_reports_the_end_of_an_overnight_curfew(parent_credential
         assert parent.post("/curfew/", json={
             "bedtime": "22:00", "wakeup_time": "06:00", "timezone": timezone.key,
         }).status_code == 200
-        profile, credential = enroll(parent, agent, "Curfew end", "mmt-curfew-end")
+        profile, credential = enroll(parent, agent, "Curfew end", "curfew-end")
         device_id, secret = credential.split(".")
         assert child.post("/children/login", headers={
             "Authorization": f"Bearer {device_id}.{security.dashboard_key(secret)}",

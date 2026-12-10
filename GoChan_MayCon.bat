@@ -1,15 +1,15 @@
 @echo off
 setlocal EnableDelayedExpansion
 chcp 65001 >nul
-title MMT Parental Control - Go Chan May Con
+title Gỡ chặn máy con
 cd /d "%~dp0" || exit /b 1
 
 powershell -NoProfile -Command "if ([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {exit 0}; exit 1"
 if errorlevel 1 (
     echo [*] Đang yêu cầu quyền quản trị để sửa file hosts...
-    set "MMT_RECOVERY_SCRIPT=%~f0"
-    set "MMT_RECOVERY_DIR=%~dp0"
-    powershell -NoProfile -Command "try {$process = Start-Process -FilePath $env:MMT_RECOVERY_SCRIPT -WorkingDirectory $env:MMT_RECOVERY_DIR -Verb RunAs -Wait -PassThru -ErrorAction Stop; exit $process.ExitCode} catch {exit 1}"
+    set "RECOVERY_SCRIPT=%~f0"
+    set "RECOVERY_DIR=%~dp0"
+    powershell -NoProfile -Command "try {$process = Start-Process -FilePath $env:RECOVERY_SCRIPT -WorkingDirectory $env:RECOVERY_DIR -Verb RunAs -Wait -PassThru -ErrorAction Stop; exit $process.ExitCode} catch {exit 1}"
     exit /b !errorlevel!
 )
 
@@ -22,14 +22,14 @@ if errorlevel 1 (
     exit /b 1
 )
 
-echo [*] Đang xóa các mục MMT trong file hosts...
+echo [*] Đang xóa các mục chặn của ứng dụng trong tệp hosts...
 "%PYTHON%" -c "from agent.blocker import unblock_all_websites; raise SystemExit(0 if unblock_all_websites() else 1)"
 if errorlevel 1 (
-    echo [LỖI] Chưa gỡ được mục MMT trong file hosts.
+    echo [LỖI] Chưa gỡ được các mục chặn của ứng dụng trong tệp hosts.
     pause
     exit /b 1
 )
 ipconfig /flushdns >nul 2>&1
-echo [OK] Đã dọn các mục MMT trong file hosts.
+echo [OK] Đã gỡ các mục chặn của ứng dụng trong tệp hosts.
 pause
 exit /b 0

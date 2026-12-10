@@ -1,6 +1,6 @@
-# MMT Project
+# Quản lý máy tính của trẻ
 
-MMT giúp phụ huynh quản lý thời gian sử dụng máy tính của trẻ trên Windows và Linux. Mỗi hồ sơ trẻ ghép với một máy. Phụ huynh đặt giới hạn và duyệt yêu cầu trên dashboard web, còn Agent trên máy con áp dụng các quy tắc.
+Ứng dụng giúp phụ huynh quản lý thời gian sử dụng máy tính của trẻ trên Windows và Linux. Mỗi hồ sơ trẻ ghép với một máy. Phụ huynh đặt giới hạn và duyệt yêu cầu trên dashboard web, còn Agent trên máy con áp dụng các quy tắc.
 
 ## Chức năng
 
@@ -19,8 +19,8 @@ Cài **Python 3.11 trở lên** và Git trên hai máy. Trên Windows, kiểm tr
 Lấy nhánh `main` trên cả hai máy.
 
 ```bash
-git clone --branch main https://github.com/huynhyesen/MMT-Project.git
-cd MMT-Project
+git clone --branch main https://github.com/huynhyesen/MMT-Project.git quan-ly-may-con
+cd quan-ly-may-con
 ```
 
 ## Cài đặt và sử dụng
@@ -34,9 +34,9 @@ Chạy launcher từ thư mục dự án.
 | Windows, Command Prompt | `KhoiDong_ChaMe.bat` |
 | Linux | `bash KhoiDong_ChaMe.sh` |
 
-Launcher tạo môi trường Python khi cần và hỏi mật khẩu nếu `MMT_PARENT_PASSWORD` chưa được đặt. Backend chạy trong cửa sổ launcher. Nhấn `Ctrl+C` tại đó để dừng. Nếu cổng `8008` đang được dùng, hãy kiểm tra chương trình đang giữ cổng trước khi chạy lại.
+Launcher tạo môi trường Python khi cần và hỏi mật khẩu nếu `PARENT_PASSWORD` chưa được đặt. Backend chạy trong cửa sổ launcher. Nhấn `Ctrl+C` tại đó để dừng. Nếu cổng `8008` đang được dùng, hãy kiểm tra chương trình đang giữ cổng trước khi chạy lại.
 
-Mở `http://localhost:8008/parent/` trên máy phụ huynh. Tên đăng nhập là **`parent`**. Dùng mật khẩu vừa nhập hoặc giá trị đã cấu hình trong `MMT_PARENT_PASSWORD`. Giữ Backend chạy trong lúc sử dụng app.
+Mở `http://localhost:8008/parent/` trên máy phụ huynh. Tên đăng nhập là **`parent`**. Dùng mật khẩu vừa nhập hoặc giá trị đã cấu hình trong `PARENT_PASSWORD`. Giữ Backend chạy trong lúc sử dụng app.
 
 ### 2. Tạo hồ sơ và ghép nối máy con
 
@@ -63,8 +63,8 @@ Cài tiện ích trong hồ sơ Chrome hoặc Edge mà trẻ sử dụng trên m
 
 1. Mở `chrome://extensions` hoặc `edge://extensions`.
 2. Bật **Chế độ dành cho nhà phát triển**, chọn **Tải tiện ích đã giải nén** (*Load unpacked*) và chọn thư mục `browser-extension` trong dự án.
-3. Phụ huynh mở **Tùy chọn tiện ích** của MMT, nhập và lưu địa chỉ Backend hiển thị trên máy phụ huynh, ví dụ `http://192.168.1.10:8008`. Nhập đúng giao thức, địa chỉ và cổng mà máy con dùng. Cập nhật lại mục này khi địa chỉ Backend thay đổi.
-4. Mở lại **Góc Của Con** từ Agent và đăng nhập PIN. Chờ dòng **Tiện ích MMT đang lọc web và đếm giờ trong hồ sơ trình duyệt này**. Sau khi khởi động lại trình duyệt, mở lại dashboard để kết nối phiên theo dõi.
+3. Phụ huynh mở **Tùy chọn tiện ích** của **Theo dõi và lọc web**, nhập và lưu địa chỉ Backend hiển thị trên máy phụ huynh, ví dụ `http://192.168.1.10:8008`. Nhập đúng giao thức, địa chỉ và cổng mà máy con dùng. Cập nhật lại mục này khi địa chỉ Backend thay đổi.
+4. Mở lại **Góc Của Con** từ Agent và đăng nhập PIN. Chờ dòng **Tiện ích đang lọc web và đếm giờ trong hồ sơ trình duyệt này**. Sau khi khởi động lại trình duyệt, mở lại dashboard để kết nối phiên theo dõi.
 
 Web thông thường và tên miền chưa phân loại được mở ngay. Trên dashboard phụ huynh, dùng **Quy tắc Web/App** để đặt riêng một tên miền:
 
@@ -83,7 +83,7 @@ Tên miền 18+ thuộc bộ lọc bị chặn trước khi tải. Trang thông 
 
 Tiện ích kiểm tra tiêu đề, mô tả và một số đề mục hiển thị của trang chưa phân loại. Trên YouTube, tiện ích cũng xét các trang video, Shorts và livestream. Khi từ khóa khớp, tiện ích chỉ gửi tên miền. Cảnh báo trên YouTube được ghi riêng để phụ huynh xem xét mà không áp dụng chặn toàn bộ YouTube từ mục cảnh báo. Với trang chưa phân loại khác, phụ huynh có thể chọn **Chặn tên miền**. Lớp này chạy sau khi trang đã bắt đầu tải. Độ bao phủ phụ thuộc vào văn bản trang cung cấp và các từ khóa hiện có.
 
-Máy phụ huynh có thể đặt `MMT_ADULT_DOMAINS_FILE` trỏ tới một file UTF-8 với mỗi tên miền trên một dòng. Backend đọc lại file định kỳ và gửi danh sách bổ sung cho tiện ích. Có thể cập nhật file từ một nguồn đã kiểm duyệt mà không gửi lịch sử duyệt web ra ngoài MMT. File hỗ trợ tối đa 10.000 tên miền và dung lượng tối đa khoảng 1 MiB.
+Máy phụ huynh có thể đặt `ADULT_DOMAINS_FILE` trỏ tới một file UTF-8 với mỗi tên miền trên một dòng. Backend đọc lại file định kỳ và gửi danh sách bổ sung cho tiện ích. Có thể cập nhật file từ một nguồn đã kiểm duyệt mà không gửi lịch sử duyệt web ra ngoài hệ thống. File hỗ trợ tối đa 10.000 tên miền và dung lượng tối đa khoảng 1 MiB.
 
 Agent áp dụng quy tắc ứng dụng theo tên tiến trình, ví dụ `RobloxPlayerBeta.exe` hoặc `roblox`. Với quy tắc **Cho mở** có hạn mức riêng, Agent đóng ứng dụng khi chạm hạn mức đo được. Thời gian web trong Chrome/Edge tiếp tục được quản lý theo tên miền. Chế độ giám sát tiến trình chỉ chạy khi Agent được khởi động riêng với `--supervisor`. API `/ai/content-check` kiểm tra tên miền và cảnh báo khi văn bản được gửi vào khớp từ khóa. Phiên bản hiện tại chưa có mô hình AI quét nội dung trang, hình ảnh hoặc màn hình của trẻ.
 
@@ -98,8 +98,9 @@ Các lượt duyệt mở web/app và cộng giờ được cấp trong ngày hi
 ## Cập nhật và khôi phục
 
 - Khi cập nhật, tắt Backend và Agent rồi sao lưu `backend/app.db` trên máy phụ huynh. Trong thư mục dự án đang ở nhánh `main`, chạy `git pull --ff-only origin main` trên hai máy. Khởi động lại Backend và Agent, sau đó bấm **Tải lại** trên thẻ tiện ích Chrome/Edge.
+- Nếu dùng biến môi trường trong launcher riêng hoặc cấu hình triển khai, dùng các tên `PARENT_PASSWORD`, `DB_PATH`, `ADULT_DOMAINS_FILE` và `HOSTS_PATH`. Sau khi cập nhật cả hai máy và tải lại tiện ích, đăng nhập lại Trạm Phụ Huynh. Mở Góc Của Con từ Agent đã cập nhật để nhập lại PIN.
 - Backend tạo cơ sở dữ liệu khi khởi động lần đầu. Khi chuyển từ phiên bản có cấu trúc cơ sở dữ liệu khác, hãy dừng Backend, chuyển `backend/app.db` sang nơi sao lưu rồi khởi động lại để tạo cơ sở dữ liệu mới. Sau đó tạo lại hồ sơ trẻ và chạy launcher máy con với `--pair` để ghép nối lại.
-- `GoChan_MayCon.bat` và `GoChan_MayCon.sh` dùng để khôi phục khi mục chặn MMT còn sót trong file `hosts` sau khi Agent đã tắt, chẳng hạn sau một lần tắt máy đột ngột. Agent tự dọn các mục này khi thoát bình thường. Việc chạy công cụ khôi phục chỉ tác động đến lớp chặn qua `hosts`.
+- `GoChan_MayCon.bat` và `GoChan_MayCon.sh` dùng để khôi phục khi mục chặn do Agent tạo còn sót trong file `hosts` sau khi Agent đã tắt, chẳng hạn sau một lần tắt máy đột ngột. Agent tự dọn các mục này khi thoát bình thường. Việc chạy công cụ khôi phục chỉ tác động đến lớp chặn qua `hosts`.
 
 ## Phát triển và kiểm thử
 
@@ -116,7 +117,7 @@ python -m pytest -q
 
 Trên Windows, có thể dùng `python -m venv .venv` rồi thay `python` trong hai lệnh cuối bằng `.venv\Scripts\python.exe`.
 
-Để chạy Backend trực tiếp, có thể dùng `python -m backend.serve`. Lệnh hỏi mật khẩu nếu `MMT_PARENT_PASSWORD` chưa được đặt. Nếu gọi Uvicorn trực tiếp, đặt biến này trước khi chạy. Dùng HTTPS khi triển khai bên ngoài mạng LAN tin cậy để bảo vệ thông tin đăng nhập và ghép nối.
+Để chạy Backend trực tiếp, có thể dùng `python -m backend.serve`. Lệnh hỏi mật khẩu nếu `PARENT_PASSWORD` chưa được đặt. Nếu gọi Uvicorn trực tiếp, đặt biến này trước khi chạy. Dùng HTTPS khi triển khai bên ngoài mạng LAN tin cậy để bảo vệ thông tin đăng nhập và ghép nối.
 
 Khi thêm lớp Tailwind vào dashboard, dùng Tailwind CSS 3.4.19 để tạo lại `backend/app/assets/dashboard.css` từ HTML và JavaScript của hai dashboard, `backend/app/main.py` và `backend/app/services/classification.py`.
 

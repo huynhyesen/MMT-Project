@@ -4,11 +4,12 @@ import sys
 import platform
 import subprocess
 
-SERVICE_NAME = "mmt-agent.service"
+SERVICE_NAME = "parental-control-agent.service"
 SYSTEMD_PATH = f"/etc/systemd/system/{SERVICE_NAME}"
+LEGACY_SYSTEMD_PATH = "/etc/systemd/system/mmt-agent.service"
 
 SYSTEMD_TEMPLATE = """[Unit]
-Description=MMT Parental Control & Digital Well-being Client Agent
+Description=Trợ lý an toàn máy con
 After=network.target network-online.target
 Wants=network-online.target
 
@@ -44,6 +45,12 @@ def generate_service_file(working_dir: str = "", python_path: str = "") -> str:
         agent_script=json.dumps(agent_script.replace("%", "%%"), ensure_ascii=False),
     )
 
+def service_unit():
+    # Reuse an existing unit when upgrading so two Agent processes cannot run together.
+    if not os.path.exists(SYSTEMD_PATH) and os.path.exists(LEGACY_SYSTEMD_PATH):
+        return os.path.basename(LEGACY_SYSTEMD_PATH), LEGACY_SYSTEMD_PATH
+    return SERVICE_NAME, SYSTEMD_PATH
+
 def install_systemd_daemon() -> bool:
     """
     Cài đặt Agent thành Systemd Daemon chạy ngầm trên Linux.
@@ -58,15 +65,16 @@ def install_systemd_daemon() -> bool:
         return False
 
     content = generate_service_file()
+    service_name, service_path = service_unit()
     try:
-        with open(SYSTEMD_PATH, "w") as f:
+        with open(service_path, "w", encoding="utf-8") as f:
             f.write(content)
-        print(f"✅ Đã tạo file dịch vụ tại: {SYSTEMD_PATH}")
+        print(f"✅ Đã tạo file dịch vụ tại: {service_path}")
 
         # Nạp lại daemon và kích hoạt
         subprocess.run(["systemctl", "daemon-reload"], check=True)
-        subprocess.run(["systemctl", "enable", "--now", SERVICE_NAME], check=True)
-        print(f"🚀 [SYSTEMD] Dịch vụ {SERVICE_NAME} đã được kích hoạt và đang chạy ngầm an toàn!")
+        subprocess.run(["systemctl", "enable", "--now", service_name], check=True)
+        print("🚀 [SYSTEMD] Trợ lý an toàn máy con đã được kích hoạt.")
         return True
     except Exception as e:
         print(f"❌ Lỗi cài đặt Systemd service: {e}")
@@ -77,11 +85,12 @@ def uninstall_systemd_daemon() -> bool:
     if platform.system() != "Linux" or os.geteuid() != 0:
         print("⚠️ Cần quyền Root để gỡ bỏ dịch vụ.")
         return False
+    service_name, service_path = service_unit()
     try:
-        subprocess.run(["systemctl", "stop", SERVICE_NAME], check=False)
-        subprocess.run(["systemctl", "disable", SERVICE_NAME], check=False)
-        if os.path.exists(SYSTEMD_PATH):
-            os.remove(SYSTEMD_PATH)
+        subprocess.run(["systemctl", "stop", service_name], check=False)
+        subprocess.run(["systemctl", "disable", service_name], check=False)
+        if os.path.exists(service_path):
+            os.remove(service_path)
         subprocess.run(["systemctl", "daemon-reload"], check=False)
         print("✅ Đã gỡ bỏ dịch vụ Systemd thành công.")
         return True

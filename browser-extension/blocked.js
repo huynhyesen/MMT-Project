@@ -1,5 +1,5 @@
 const reasons = {
-    adult: ["Trang 18+ đã bị chặn", "Tên miền này thuộc bộ lọc 18+ của MMT."],
+    adult: ["Trang 18+ đã bị chặn", "Tên miền này thuộc bộ lọc nội dung 18+."],
     blocked: ["Trang web đang bị chặn", "Phụ huynh đã chặn tên miền này."],
     ask: ["Trang này cần xin phép", "Gửi yêu cầu để phụ huynh xem và quyết định.", "Xin phép"],
     expired: ["Trang web đã hết giờ", "Bạn có thể xin thêm thời gian cho trang này.", "Xin thêm giờ"],
@@ -11,7 +11,7 @@ const kind = Object.hasOwn(reasons, params.get("kind")) ? params.get("kind") : "
 const hostValue = params.get("host")?.toLowerCase().replace(/\.$/, "") || "";
 const host = /^[a-z0-9.-]{1,253}$/.test(hostValue) ? hostValue : "";
 const [heading, explanation, action] = reasons[kind];
-document.title = "MMT · " + heading;
+document.title = heading;
 document.getElementById("heading").textContent = heading;
 document.getElementById("explanation").textContent = explanation;
 if (host) {

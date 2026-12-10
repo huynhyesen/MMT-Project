@@ -1,8 +1,8 @@
 import os
 import sys
 
-WINDOWS_SERVICE_NAME = "MMTAgentService"
-WINDOWS_DISPLAY_NAME = "MMT Parental Control Client Agent"
+WINDOWS_SERVICE_NAME = "ParentalControlAgent"
+WINDOWS_DISPLAY_NAME = "Trợ lý an toàn máy con"
 
 def generate_windows_install_script(working_dir: str = "", python_path: str = "") -> str:
     """Tạo lệnh PowerShell để đăng ký Windows Service và cấu hình chống tắt (Auto-Restart)."""
@@ -11,7 +11,7 @@ def generate_windows_install_script(working_dir: str = "", python_path: str = ""
     agent_script = os.path.join(base_dir, "agent", "agent_main.py")
 
     ps_script = f"""# ========================================================
-# Script Cài đặt MMT Windows Service với cơ chế Chống Tắt
+# Script cài đặt dịch vụ Windows với cơ chế chống tắt
 # Chạy script này bằng PowerShell (Run as Administrator)
 # ========================================================
 
@@ -19,10 +19,16 @@ $ServiceName = "{WINDOWS_SERVICE_NAME}"
 $DisplayName = "{WINDOWS_DISPLAY_NAME}"
 $BinaryPath = '"{py_bin}" "{agent_script}"'
 
-Write-Host "1. Đang tạo Windows Service: $ServiceName..." -ForegroundColor Cyan
+Write-Host "1. Đang tạo dịch vụ $DisplayName..." -ForegroundColor Cyan
 
-# Kiểm tra nếu dịch vụ đã tồn tại
+# Dùng tên dịch vụ đã đăng ký để tránh chạy hai Agent khi cập nhật
 $existing = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+if (-not $existing) {{
+    $existing = Get-Service -Name "MMTAgentService" -ErrorAction SilentlyContinue
+    if ($existing) {{
+        $ServiceName = $existing.Name
+    }}
+}}
 if ($existing) {{
     Stop-Service -Name $ServiceName -Force -ErrorAction SilentlyContinue
     sc.exe delete $ServiceName
@@ -50,7 +56,7 @@ def install_windows_service():
     """Tạo file script cài đặt Windows Service."""
     out_path = os.path.join(os.path.dirname(__file__), "install_windows_service.ps1")
     script_content = generate_windows_install_script()
-    with open(out_path, "w", encoding="utf-8") as f:
+    with open(out_path, "w", encoding="utf-8-sig") as f:
         f.write(script_content)
     print(f"✅ Đã tạo file cài đặt Windows Service tại: {out_path}")
     print("👉 Hướng dẫn: Mở PowerShell với quyền Administrator và chạy:")

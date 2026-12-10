@@ -5,7 +5,8 @@ import time
 from typing import Optional
 
 DISCOVERY_PORT = 8889
-MAGIC_REQUEST = b"DISCOVER_MMT_PARENT_SERVER"
+MAGIC_REQUEST = b"DISCOVER_PARENT_SERVER"
+DISCOVERY_SERVICE = "PARENT_SERVER"
 
 def start_discovery_responder(http_port: int = 8008) -> threading.Thread:
     """
@@ -26,7 +27,7 @@ def start_discovery_responder(http_port: int = 8008) -> threading.Thread:
                     if MAGIC_REQUEST in data:
                         # Phản hồi thông tin máy chủ cha mẹ về máy con
                         reply_payload = json.dumps({
-                            "service": "MMT_PARENT_SERVER",
+                            "service": DISCOVERY_SERVICE,
                             "http_port": http_port,
                             "server_name": socket.gethostname(),
                             "timestamp": time.time()
@@ -66,7 +67,7 @@ def discover_parent_server(timeout: float = 2.0) -> Optional[str]:
         try:
             data, (ip, _) = sock.recvfrom(2048)
             info = json.loads(data.decode("utf-8"))
-            if info.get("service") == "MMT_PARENT_SERVER":
+            if info.get("service") == DISCOVERY_SERVICE:
                 server_ip = ip
                 # Nếu là loopback/0.0.0.0
                 if server_ip in ("0.0.0.0", "127.0.0.1"):

@@ -34,7 +34,7 @@ _cleaned_up = False
 def cleanup_agent():
     """
     Dọn dẹp hệ thống khi tắt ứng dụng trên máy con:
-    - Xóa các mục MMT đã thêm vào file hosts
+    - Xóa các mục chặn do ứng dụng thêm vào tệp hosts
     - Đóng màn hình Kiosk khóa nếu đang hiển thị
     - Đóng tiện ích khay hệ thống (System Tray companion)
     """
@@ -44,7 +44,7 @@ def cleanup_agent():
     _cleaned_up = True
     print("\n🧹 [DỌN DẸP] Đang tắt ứng dụng và dọn dẹp hệ thống máy con...")
     if not unblock_all_websites():
-        print("⚠️ [DỌN DẸP] Chưa gỡ được mục MMT trong file hosts.")
+        print("⚠️ [DỌN DẸP] Chưa gỡ được các mục chặn của ứng dụng trong tệp hosts.")
 
     try:
         hide_kiosk_lock()

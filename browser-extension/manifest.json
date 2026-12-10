@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "MMT – Theo dõi và lọc web",
+  "name": "Theo dõi và lọc web",
   "description": "Duyệt web tự do có lọc, cảnh báo 18+ và theo dõi hạn mức web.",
   "version": "1.3.2",
   "permissions": [
@@ -18,7 +18,7 @@
     "service_worker": "worker.js"
   },
   "action": {
-    "default_title": "Cấu hình máy chủ MMT"
+    "default_title": "Cấu hình máy chủ phụ huynh"
   },
   "options_ui": {
     "page": "options.html",

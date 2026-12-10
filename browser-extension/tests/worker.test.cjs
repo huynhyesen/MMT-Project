@@ -21,6 +21,7 @@ function fakeBrowser(policy, { loseFirstResponse = false, trustedOrigin = origin
     const reports = [];
     const alerts = [];
     const warnings = [];
+    const alarms = new Set();
     const event = name => ({ addListener(callback) { handlers[name] = callback; } });
     let installed = [];
     let now = 1000;
@@ -36,7 +37,12 @@ function fakeBrowser(policy, { loseFirstResponse = false, trustedOrigin = origin
             onMessage: event("message"), onInstalled: event("installed"), onStartup: event("startup"),
         },
         action: { onClicked: event("toolbar") },
-        alarms: { get: async () => null, create: async () => {}, onAlarm: event("alarm") },
+        alarms: {
+            get: async name => alarms.has(name) ? { name } : undefined,
+            create: async name => { alarms.add(name); },
+            clearAll: async () => alarms.clear(),
+            onAlarm: event("alarm"),
+        },
         windows: {
             WINDOW_ID_NONE: -1,
             getLastFocused: async () => ({ focused, id: 1 }),
@@ -103,7 +109,7 @@ function fakeBrowser(policy, { loseFirstResponse = false, trustedOrigin = origin
     });
     vm.runInContext(source, context);
     return {
-        handlers, writes, reports, alerts, warnings, policyRequests, persistent,
+        handlers, writes, reports, alerts, warnings, policyRequests, persistent, alarms,
         tracking: () => structuredClone(storage.tracking),
         setPolicyStatus: status => { policyStatus = status; },
         rules: () => installed,
@@ -142,6 +148,15 @@ test("the manifest exposes the notice page and attaches only the bridge to dashb
     assert.equal(manifest.content_scripts[0].run_at, "document_start");
     assert.deepEqual(manifest.web_accessible_resources[0].resources, ["blocked.html"]);
     assert.equal(manifest.options_ui.page, "options.html");
+});
+
+test("an update replaces the usage alarm and retains the trusted server", async () => {
+    const browser = fakeBrowser({ targets: [] });
+    browser.alarms.add("previous-usage-alarm");
+    browser.handlers.installed();
+    await browser.settle();
+    assert.deepEqual([...browser.alarms], ["web-tracking-usage"]);
+    assert.equal(browser.persistent.trustedOrigin, origin);
 });
 
 test("only extension settings can set or change the trusted server", async () => {
@@ -251,7 +266,7 @@ test("restart and expired authorization preserve active deadlines, permanent blo
     const browser = fakeBrowser(policy);
     const blocked = id => browser.rules().some(rule => rule.id === id);
     const alarm = async () => {
-        browser.handlers.alarm({ name: "mmt-web-usage" });
+        browser.handlers.alarm({ name: "web-tracking-usage" });
         await browser.settle();
     };
     assert.equal((await browser.connect()).status, "connected");
@@ -292,15 +307,15 @@ test("the dashboard bridge reports pending and then the actual connection result
             addEventListener: (name, callback) => { handlers[name] = callback; },
             dispatchEvent: event => { events.push(event); },
         },
-        document: { documentElement: { dataset: { mmtDashboard: "child" } } },
+        document: { documentElement: { dataset: { dashboard: "child" } } },
         chrome: { runtime: { sendMessage: () => new Promise(resolve => { resolveConnection = resolve; }) } },
         CustomEvent: class {
             constructor(type, { detail }) { Object.assign(this, { type, detail }); }
         },
     };
     vm.runInNewContext(readFileSync(path.join(folder, "connect.js"), "utf8"), context);
-    const connection = handlers["mmt-web-connect"]({ detail: { requestId: 42, token } });
-    assert.equal(events[0].type, "mmt-web-connect-result");
+    const connection = handlers["web-tracking-connect"]({ detail: { requestId: 42, token } });
+    assert.equal(events[0].type, "web-tracking-connect-result");
     assert.equal(events[0].detail.requestId, 42);
     assert.equal(events[0].detail.status, "pending");
     resolveConnection({ status: "connected" });
@@ -328,7 +343,7 @@ test("only the foreground tab is counted across connection renewals, blur and lo
     browser.handlers.idle("locked");
     await browser.settle();
     browser.advance(20000);
-    browser.handlers.alarm({ name: "mmt-web-usage" });
+    browser.handlers.alarm({ name: "web-tracking-usage" });
     await browser.settle();
     assert.equal(browser.reports.length, 1);
 });
@@ -431,15 +446,15 @@ test("a web retry reuses the same event ID and duration even when more time accr
     browser.handlers.activated();
     await browser.settle();
     browser.advance(17000);
-    browser.handlers.alarm({ name: "mmt-web-usage" });
+    browser.handlers.alarm({ name: "web-tracking-usage" });
     await browser.settle();
     browser.advance(4000);
-    browser.handlers.alarm({ name: "mmt-web-usage" });
+    browser.handlers.alarm({ name: "web-tracking-usage" });
     await browser.settle();
     assert.equal(browser.reports[0].duration_seconds, 17);
     assert.match(browser.reports[0].event_id, /^[0-9a-f-]{36}$/);
     assert.deepEqual(browser.reports[1], browser.reports[0]);
-    browser.handlers.alarm({ name: "mmt-web-usage" });
+    browser.handlers.alarm({ name: "web-tracking-usage" });
     await browser.settle();
     assert.equal(browser.reports[2].duration_seconds, 4);
     assert.notEqual(browser.reports[2].event_id, browser.reports[0].event_id);
@@ -455,7 +470,7 @@ test("failed usage from the previous day is excluded and only the new day portio
     await browser.connect();
 
     browser.advance(7000);
-    browser.handlers.alarm({ name: "mmt-web-usage" });
+    browser.handlers.alarm({ name: "web-tracking-usage" });
     await browser.settle();
     assert.equal(browser.reports[0].duration_seconds, 7);
     assert.equal(browser.reports[0].usage_day, "2026-12-07");

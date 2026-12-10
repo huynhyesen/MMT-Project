@@ -42,7 +42,7 @@ def _run_gui():
 
         root = tk.Tk()
         root.withdraw()
-        root.title("MMT Kid Safety")
+        root.title("Giới hạn sử dụng máy tính")
         root.configure(bg="#0f172a")
         try:
             root.attributes("-fullscreen", True)

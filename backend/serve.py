@@ -45,14 +45,14 @@ class ParentServer(uvicorn.Server):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Khởi động máy chủ MMT.")
+    parser = argparse.ArgumentParser(description="Khởi động máy chủ quản lý máy con.")
     parser.add_argument("--open-browser", action="store_true", help="Mở Trạm Phụ Huynh sau khi Backend sẵn sàng.")
     options = parser.parse_args()
-    if not os.getenv("MMT_PARENT_PASSWORD"):
+    if not os.getenv("PARENT_PASSWORD"):
         password = getpass.getpass("Đặt mật khẩu cho tài khoản parent: ")
         if not password:
             raise SystemExit("Cần đặt mật khẩu phụ huynh.")
-        os.environ["MMT_PARENT_PASSWORD"] = password
+        os.environ["PARENT_PASSWORD"] = password
     config = uvicorn.Config("backend.app.main:app", host="0.0.0.0", port=8008)
     server_class = ParentServer if options.open_browser else uvicorn.Server
     server = server_class(config)

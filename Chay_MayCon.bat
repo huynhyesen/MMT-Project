@@ -1,19 +1,19 @@
 @echo off
 setlocal EnableDelayedExpansion
 chcp 65001 >nul
-title MMT Parental Control - Client Agent May Con
+title Trợ lý an toàn máy con
 
 :: ========================================================
 :: 0. CỐ ĐỊNH THƯ MỤC LÀM VIỆC & TỰ ĐỘNG YÊU CẦU QUYỀN ADMIN
 :: ========================================================
 cd /d "%~dp0"
 
-set "MMT_AGENT_PAIR="
-set "MMT_AGENT_SERVER="
+set "AGENT_PAIR="
+set "AGENT_SERVER="
 :read_args
 if "%~1"=="" goto check_admin
 if /i "%~1"=="--pair" (
-    set "MMT_AGENT_PAIR=1"
+    set "AGENT_PAIR=1"
     shift
     goto read_args
 )
@@ -22,7 +22,7 @@ if /i "%~1"=="--server" (
         echo [LỖI] Thiếu địa chỉ sau --server.
         exit /b 1
     )
-    set "MMT_AGENT_SERVER=%~2"
+    set "AGENT_SERVER=%~2"
     shift
     shift
     goto read_args
@@ -34,15 +34,15 @@ exit /b 1
 powershell -NoProfile -Command "if ([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { exit 0 }; exit 1"
 if errorlevel 1 (
     echo [*] Đang yêu cầu quyền quản trị để quản lý file hosts...
-    set "MMT_AGENT_SCRIPT=%~f0"
-    set "MMT_AGENT_DIR=%~dp0"
-    powershell -NoProfile -Command "$launch = @{FilePath=$env:MMT_AGENT_SCRIPT; WorkingDirectory=$env:MMT_AGENT_DIR; Verb='RunAs'; PassThru=$true}; $launchArgs=@(); if ($env:MMT_AGENT_PAIR) {$launchArgs+='--pair'}; if ($env:MMT_AGENT_SERVER) {$launchArgs+=@('--server',([string][char]34 + $env:MMT_AGENT_SERVER + [char]34))}; if ($launchArgs.Count) {$launch.ArgumentList=$launchArgs}; try {$process = Start-Process @launch -Wait -ErrorAction Stop; exit $process.ExitCode} catch {exit 1}"
+    set "AGENT_SCRIPT=%~f0"
+    set "AGENT_DIR=%~dp0"
+    powershell -NoProfile -Command "$launch = @{FilePath=$env:AGENT_SCRIPT; WorkingDirectory=$env:AGENT_DIR; Verb='RunAs'; PassThru=$true}; $launchArgs=@(); if ($env:AGENT_PAIR) {$launchArgs+='--pair'}; if ($env:AGENT_SERVER) {$launchArgs+=@('--server',([string][char]34 + $env:AGENT_SERVER + [char]34))}; if ($launchArgs.Count) {$launch.ArgumentList=$launchArgs}; try {$process = Start-Process @launch -Wait -ErrorAction Stop; exit $process.ExitCode} catch {exit 1}"
     exit /b !errorlevel!
 )
 
 cls
 echo ========================================================
-echo       MMT PARENTAL CONTROL - TRỢ LÝ AN TOÀN MÁY CON
+echo       TRỢ LÝ AN TOÀN MÁY CON
 echo ========================================================
 echo.
 
@@ -105,8 +105,8 @@ if %errorlevel% neq 0 (
 
 :: ========================================================
 :: 5. Dùng địa chỉ đã lưu cho máy đã ghép nối, trừ khi người dùng chỉ định --server.
-set "pserver=!MMT_AGENT_SERVER!"
-set "pair_needed=!MMT_AGENT_PAIR!"
+set "pserver=!AGENT_SERVER!"
+set "pair_needed=!AGENT_PAIR!"
 if not exist "agent\config.local.json" set "pair_needed=1"
 if not defined pair_needed goto run_agent
 if defined pserver goto read_pairing_code
@@ -141,7 +141,7 @@ if defined pserver (
 set "agent_status=%errorlevel%"
 python -c "from agent.blocker import unblock_all_websites; raise SystemExit(0 if unblock_all_websites() else 1)"
 if errorlevel 1 (
-    echo [LỖI] Chưa gỡ được mục MMT trong file hosts.
+    echo [LỖI] Chưa gỡ được các mục chặn của ứng dụng trong tệp hosts.
     if "!agent_status!"=="0" set "agent_status=1"
 ) else (
     ipconfig /flushdns >nul 2>&1

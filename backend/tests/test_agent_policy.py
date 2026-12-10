@@ -57,18 +57,23 @@ def test_hosts_sync_and_cleanup_preserve_manual_entries(tmp_path, monkeypatch):
         b"::1 www.youtube.com\r\n"
         b"192.168.1.20 local.example # MMT_BLOCK is a comment here\r\n"
     )
-    hosts_file.write_bytes(original + b"127.0.0.1 stale.example # MMT_BLOCK\r\n")
+    hosts_file.write_bytes(
+        original + b"127.0.0.1 stale.example # MMT_BLOCK\r\n"
+        b"127.0.0.1 example.org # MMT_BLOCK\r\n"
+    )
     monkeypatch.setattr(blocker, "HOSTS_PATH", hosts_file)
 
     assert blocker.sync_blocked_websites(["youtube.com", "example.org"])
     applied = hosts_file.read_bytes()
     assert applied.startswith(original)
     assert b"stale.example" not in applied
-    assert b"::1 youtube.com # MMT_BLOCK\r\n" in applied
-    assert b"::1 www.youtube.com # MMT_BLOCK" not in applied
+    assert b"127.0.0.1 example.org # AGENT_BLOCK\r\n" in applied
+    assert b"127.0.0.1 example.org # MMT_BLOCK" not in applied
+    assert b"::1 youtube.com # AGENT_BLOCK\r\n" in applied
+    assert b"::1 www.youtube.com # AGENT_BLOCK" not in applied
     assert blocker.sync_blocked_websites(["example.org"])
     assert hosts_file.read_bytes().startswith(original)
-    assert b"youtube.com # MMT_BLOCK" not in hosts_file.read_bytes()
+    assert b"youtube.com # AGENT_BLOCK" not in hosts_file.read_bytes()
     assert blocker.unblock_all_websites()
     assert hosts_file.read_bytes() == original
 

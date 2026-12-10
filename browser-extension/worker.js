@@ -1,4 +1,4 @@
-const ALARM = "mmt-web-usage";
+const ALARM = "web-tracking-usage";
 const HOST_CAPTURE = "^https?://([a-z0-9.-]+)(?::[0-9]+)?(?:[/?#].*)?$";
 const MAX_SAMPLE_MS = 35_000;
 const WEB_TOKEN = /^[0-9a-f-]{36}\.([0-9]{1,12})\.[0-9a-f]{64}$/;
@@ -8,7 +8,7 @@ let work = Promise.resolve();
 let adultRules;
 
 function enqueue(task) {
-    work = work.then(task).catch(error => console.warn("MMT web policy", error));
+    work = work.then(task).catch(error => console.warn("Lỗi xử lý chính sách web", error));
     return work;
 }
 
@@ -274,7 +274,7 @@ async function refreshPolicy(tracking) {
         await installTrackingPolicy(tracking);
         return "connected";
     } catch (error) {
-        console.warn("MMT policy refresh", error);
+        console.warn("Lỗi cập nhật chính sách web", error);
         return "unavailable";
     }
 }
@@ -388,7 +388,7 @@ async function reportBlockedAdultHost(tracking, host) {
         });
         if (response.status === 401) await endTracking();
     } catch (error) {
-        console.warn("MMT alert delivery", error);
+        console.warn("Lỗi gửi cảnh báo web", error);
     }
 }
 
@@ -485,7 +485,11 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     }
 });
 
-chrome.runtime.onInstalled.addListener(() => enqueue(initializeRules));
+chrome.runtime.onInstalled.addListener(() => enqueue(async () => {
+    // Replace the extension's previous usage alarm when updating.
+    await chrome.alarms.clearAll();
+    await initializeRules();
+}));
 chrome.runtime.onStartup.addListener(() => enqueue(initializeRules));
 chrome.action.onClicked.addListener(() => chrome.runtime.openOptionsPage());
 chrome.tabs.onActivated.addListener(() => enqueueTracking({ flush: true }));
