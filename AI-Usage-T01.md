@@ -6,9 +6,9 @@
 
 **Kho mã nguồn:** https://github.com/huynhyesen/MMT-Project
 
-**Thời gian ghi nhận:** 21/11/2026 01:16:06 – 01/12/2026 10:16:36 (UTC+7, mốc commit đối chiếu)
+**Thời gian ghi nhận:** 21/11/2026 01:16:06 – 10/12/2026 20:43:51 (UTC+7, mốc commit đối chiếu)
 
-Nhật ký lọc theo phạm vi sửa lỗi, cải tiến chức năng và kiểm thử bản sửa. Giờ trong bảng lấy từ commit Git để đối chiếu; thời điểm gửi prompt chưa được xác nhận.
+Nhật ký ghi nhận việc sửa lỗi, cải tiến chức năng, dọn dẹp mã nguồn và kiểm thử. Giờ trong bảng lấy từ commit Git để đối chiếu. Thời điểm gửi prompt chưa được xác nhận.
 
 ## W05 – 16/11/2026 đến 22/11/2026
 
@@ -39,3 +39,13 @@ Nhật ký lọc theo phạm vi sửa lỗi, cải tiến chức năng và kiể
 |---|---|---|---|---|
 | T01-20261201-001 | 01/12/2026 10:14:27 (giờ commit) | `backend/app/main.py`<br>`agent/usage_queue.py`<br>`browser-extension/worker.js`<br>`backend/tests/test_enrollment.py`<br>[Commit `640ff4b`](https://github.com/huynhyesen/MMT-Project/commit/640ff4b) | Hoàng Yến | Sửa gia hạn app, mất mẫu khi mất mạng và đếm trùng khi gửi lại. |
 | T01-20261201-002 | 01/12/2026 10:16:36 (giờ commit) | `backend/tests/test_enrollment.py`<br>[Commit `7ebea4a`](https://github.com/huynhyesen/MMT-Project/commit/7ebea4a) | Hoàng Yến | Bổ sung kiểm thử hết hạn gia hạn app và duyệt muộn qua nửa đêm. |
+
+## W08 – 07/12/2026 đến 13/12/2026
+
+| ID prompt | Timestamp (UTC+7) | Đường dẫn file liên quan | Thành viên | Mục đích sử dụng AI |
+|---|---|---|---|---|
+| T01-20261207-001 | 07/12/2026 16:39:22 (giờ commit) | `agent/lock_state.py`<br>`backend/app/main.py`<br>`browser-extension/worker.js`<br>`backend/tests/test_agent_policy.py`<br>[Commit `de6fce4`](https://github.com/huynhyesen/MMT-Project/commit/de6fce4) | Hoàng Yến | Rà soát và dọn mã nguồn, sửa xung đột giữa khóa thủ công, khóa do giới nghiêm và khóa do hết hạn mức. Đồng bộ ghi nhận thời lượng web theo ngày của hộ gia đình. |
+| T01-20261207-002 | 07/12/2026 21:13:33 (giờ commit) | `backend/app/main.py`<br>`backend/app/models.py`<br>`backend/app/services/curfew.py`<br>`backend/tests/test_enrollment.py`<br>[Commit `193cd70`](https://github.com/huynhyesen/MMT-Project/commit/193cd70) | Hoàng Yến | Bỏ `auto_migrate_db()` vì cơ sở dữ liệu cũ chỉ dùng để thử nghiệm. Bổ sung các trường và giá trị mặc định vào mô hình SQLAlchemy để tạo bảng mới. Sửa logic thiết lập hạn mức và giờ giới nghiêm qua nửa đêm. |
+| T01-20261210-001 | 10/12/2026 20:43:51 (giờ commit) | `backend/app/security.py`<br>`backend/app/database.py`<br>`backend/serve.py`<br>`browser-extension/worker.js`<br>`README.md`<br>[Commit `c7f9111`](https://github.com/huynhyesen/MMT-Project/commit/c7f9111) | Hoàng Yến | Bỏ tên MMT khỏi giao diện và tên biến. Đổi `MMT_PARENT_PASSWORD` thành `PARENT_PASSWORD` và đồng bộ tên cấu hình giữa launcher, Backend, Agent và tiện ích trình duyệt. |
+
+
