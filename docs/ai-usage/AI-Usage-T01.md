@@ -2,8 +2,6 @@
 
 **Template:** T01 – Phân tích yêu cầu
 
-**Thành viên:** Hoàng Yến
-
 **Đồ án:** Xây Dựng Ứng Dụng Hỗ Trợ Quản Lý Việc Sử Dụng Máy Tính Của Trẻ Em
 
 **Kho mã nguồn:** https://github.com/huynhyesen/MMT-Project
