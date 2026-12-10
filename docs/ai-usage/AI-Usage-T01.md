@@ -1,0 +1,43 @@
+# Nhật ký sử dụng AI – Template 1
+
+**Template:** T01 – Phân tích yêu cầu
+
+**Thành viên:** Hoàng Yến
+
+**Đồ án:** Xây Dựng Ứng Dụng Hỗ Trợ Quản Lý Việc Sử Dụng Máy Tính Của Trẻ Em
+
+**Kho mã nguồn:** https://github.com/huynhyesen/MMT-Project
+
+**Thời gian ghi nhận:** 21/11/2026 01:16:06 – 01/12/2026 10:16:36 (UTC+7, mốc commit đối chiếu)
+
+Nhật ký lọc theo phạm vi sửa lỗi, cải tiến chức năng và kiểm thử bản sửa. Giờ trong bảng lấy từ commit Git để đối chiếu; thời điểm gửi prompt chưa được xác nhận.
+
+## W05 – 16/11/2026 đến 22/11/2026
+
+| ID prompt | Timestamp (UTC+7) | Đường dẫn file liên quan | Thành viên | Mục đích sử dụng AI |
+|---|---|---|---|---|
+| T01-20261121-001 | 21/11/2026 01:16:06 (giờ commit) | `backend/app/main.py`<br>`backend/app/routers/devices.py`<br>`backend/app/security.py`<br>`backend/tests/test_enrollment.py`<br>[Commit `3472a5c`](https://github.com/huynhyesen/MMT-Project/commit/3472a5c) | Hoàng Yến | Cải tiến ghép mỗi hồ sơ trẻ với một thiết bị và phân quyền theo thiết bị. |
+| T01-20261121-002 | 21/11/2026 21:57:30 (giờ commit) | `browser-extension/worker.js`<br>`browser-extension/manifest.json`<br>`backend/app/main.py`<br>[Commit `b72842f`](https://github.com/huynhyesen/MMT-Project/commit/b72842f) | Hoàng Yến | Sửa lỗi đếm giờ web đã được cấp quyền và bổ sung lọc tên miền 18+. |
+| T01-20261121-004 | 21/11/2026 22:49:11 (giờ commit) | `backend/app/services/curfew.py`<br>`backend/tests/test_enrollment.py`<br>[Commit `1a59ef4`](https://github.com/huynhyesen/MMT-Project/commit/1a59ef4) | Hoàng Yến | Sửa lỗi khóa sớm do tính giờ giới nghiêm sai múi giờ. |
+| T01-20261121-005 | 21/11/2026 22:57:38 (giờ commit) | `browser-extension/worker.js`<br>`child-app/script.js`<br>`backend/app/main.py`<br>[Commit `f7ab882`](https://github.com/huynhyesen/MMT-Project/commit/f7ab882) | Hoàng Yến | Sửa lỗi thống kê thời gian khi chuyển tab sau khi được duyệt. |
+| T01-20261121-006 | 21/11/2026 23:08:05 (giờ commit) | `backend/app/main.py`<br>`backend/tests/test_enrollment.py`<br>`agent/web_policy.py`<br>[Commit `3870ec1`](https://github.com/huynhyesen/MMT-Project/commit/3870ec1) | Hoàng Yến | Sửa luồng ghi nhận YouTube theo giây và đưa thời lượng vào nhóm Giải trí. |
+
+## W06 – 23/11/2026 đến 29/11/2026
+
+| ID prompt | Timestamp (UTC+7) | Đường dẫn file liên quan | Thành viên | Mục đích sử dụng AI |
+|---|---|---|---|---|
+| T01-20261124-001 | 24/11/2026 00:09:09 (giờ commit) | `browser-extension/worker.js`<br>`browser-extension/tests/worker.test.cjs`<br>`backend/app/main.py`<br>[Commit `201e898`](https://github.com/huynhyesen/MMT-Project/commit/201e898) | Hoàng Yến | Áp dụng quy tắc chặn tên miền của phụ huynh trong tiện ích. |
+| T01-20261124-002 | 24/11/2026 00:31:24 (giờ commit) | `browser-extension/blocked.js`<br>`browser-extension/worker.js`<br>`child-app/script.js`<br>`backend/app/main.py`<br>[Commit `270cafe`](https://github.com/huynhyesen/MMT-Project/commit/270cafe) | Hoàng Yến | Bổ sung duyệt web tự do có lọc, giải thích chặn và xin thêm giờ. |
+| T01-20261124-003 | 24/11/2026 00:39:30 (giờ commit) | `agent/monitor.py`<br>`agent/agent_main.py`<br>`browser-extension/worker.js`<br>`child-app/script.js`<br>[Commit `ddb3325`](https://github.com/huynhyesen/MMT-Project/commit/ddb3325) | Hoàng Yến | Cải tiến đếm giờ app và web đang ở tiền cảnh. |
+| T01-20261124-004 | 24/11/2026 00:53:43 (giờ commit) | `backend/app/services/curfew.py`<br>`backend/app/services/classification.py`<br>`agent/ai_filter/text_analyzer.py`<br>`agent/blocker.py`<br>[Commit `e2007d3`](https://github.com/huynhyesen/MMT-Project/commit/e2007d3) | Hoàng Yến | Mặc định giờ Việt Nam và cải tiến nhận diện tên miền, tiến trình. |
+| T01-20261124-005 | 24/11/2026 21:07:28 (giờ commit) | `backend/app/services/classification.py`<br>`browser-extension/adult-rules.json`<br>`backend/tests/test_enrollment.py`<br>[Commit `8dcee4b`](https://github.com/huynhyesen/MMT-Project/commit/8dcee4b) | Hoàng Yến | Sửa phân loại học tập và bổ sung tên miền 18+ bị bỏ sót. |
+| T01-20261124-006 | 24/11/2026 21:28:25 (giờ commit) | `backend/app/services/curfew.py`<br>`child-app/script.js`<br>`parent-app/script.js`<br>`backend/app/assets/dashboard.js`<br>[Commit `baccf12`](https://github.com/huynhyesen/MMT-Project/commit/baccf12) | Hoàng Yến | Đồng bộ giờ giới nghiêm và bổ sung các nhóm thời lượng trên biểu đồ. |
+| T01-20261126-001 | 26/11/2026 18:23:25 (giờ commit) | `browser-extension/pulse.js`<br>`browser-extension/worker.js`<br>`backend/app/main.py`<br>`parent-app/script.js`<br>[Commit `daf6a00`](https://github.com/huynhyesen/MMT-Project/commit/daf6a00) | Hoàng Yến | Bổ sung cảnh báo 18+ theo tiêu đề và mô tả của tên miền mới. |
+| T01-20261128-001 | 28/11/2026 21:25:37 (giờ commit) | `backend/app/main.py`<br>`backend/app/models.py`<br>`agent/agent_main.py`<br>`browser-extension/pulse.js`<br>[Commit `dc63396`](https://github.com/huynhyesen/MMT-Project/commit/dc63396) | Hoàng Yến | Áp dụng quyền theo ngày, hạn mức riêng cho app và cảnh báo video YouTube. |
+
+## W07 – 30/11/2026 đến 06/12/2026
+
+| ID prompt | Timestamp (UTC+7) | Đường dẫn file liên quan | Thành viên | Mục đích sử dụng AI |
+|---|---|---|---|---|
+| T01-20261201-001 | 01/12/2026 10:14:27 (giờ commit) | `backend/app/main.py`<br>`agent/usage_queue.py`<br>`browser-extension/worker.js`<br>`backend/tests/test_enrollment.py`<br>[Commit `640ff4b`](https://github.com/huynhyesen/MMT-Project/commit/640ff4b) | Hoàng Yến | Sửa gia hạn app, mất mẫu khi mất mạng và đếm trùng khi gửi lại. |
+| T01-20261201-002 | 01/12/2026 10:16:36 (giờ commit) | `backend/tests/test_enrollment.py`<br>[Commit `7ebea4a`](https://github.com/huynhyesen/MMT-Project/commit/7ebea4a) | Hoàng Yến | Bổ sung kiểm thử hết hạn gia hạn app và duyệt muộn qua nửa đêm. |
