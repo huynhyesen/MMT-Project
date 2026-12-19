@@ -634,6 +634,55 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
             }
         }
 
+        function showWebsiteRestriction(tab, hostname, result) {
+            const page = tab.document;
+            page.documentElement.lang = "vi";
+            page.title = "Trang web đang bị chặn";
+            const stylesheet = page.createElement("link");
+            stylesheet.rel = "stylesheet";
+            stylesheet.href = new URL("/assets/dashboard.css", API_BASE).href;
+            const viewport = page.createElement("meta");
+            viewport.name = "viewport";
+            viewport.content = "width=device-width, initial-scale=1";
+            page.head.append(stylesheet, viewport);
+            page.body.className = "min-h-screen flex items-center justify-center bg-slate-100 p-4";
+
+            const notice = page.createElement("main");
+            notice.className = "w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-sm";
+            const heading = page.createElement("h1");
+            heading.className = "text-2xl font-bold text-slate-900";
+            heading.textContent = page.title;
+            const domain = page.createElement("p");
+            domain.className = "mt-3 break-all font-semibold text-blue-700";
+            domain.textContent = hostname;
+            const reason = page.createElement("p");
+            reason.className = "mt-3 text-slate-700";
+            reason.textContent = result.reason || "Không thể mở trang này theo quy tắc hiện tại.";
+
+            const actions = page.createElement("div");
+            actions.className = "mt-6 flex flex-wrap gap-3";
+            const back = page.createElement("a");
+            back.className = "rounded-lg border border-slate-200 px-4 py-2 font-semibold text-slate-800";
+            back.href = new URL("/child/", API_BASE).href;
+            back.textContent = "Về Góc Của Con";
+            const kind = result.requires_permission ? "ask" : result.is_expired
+                ? (result.time_limit_minutes != null ? "expired" : "daily") : "";
+            const canRequestHost = kind && typeof result.target === "string" && /^[a-z0-9.-]{1,253}$/.test(result.target);
+            if (kind === "daily" || canRequestHost) {
+                const request = new URL(back.href);
+                request.searchParams.set("web_request", kind);
+                if (kind !== "daily") request.searchParams.set("host", result.target);
+                const link = page.createElement("a");
+                link.className = "rounded-lg bg-blue-600 px-4 py-2 font-semibold text-white";
+                link.href = request.href;
+                link.textContent = kind === "ask" ? "Xin phép" : "Xin thêm giờ";
+                actions.append(link);
+            }
+            actions.append(back);
+            notice.append(heading, domain, reason, actions);
+            page.body.replaceChildren(notice);
+        }
+
         async function openWebsite(target) {
             let address;
             try {
@@ -663,14 +712,9 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
                 }
                 if (!response.ok) throw new Error("Không thể kiểm tra quyền truy cập.");
                 const result = await response.json();
+                if (tab.closed) return;
                 if (!result.allowed) {
-                    const kind = result.requires_permission ? "ask" : result.is_expired
-                        ? (result.time_limit_minutes != null ? "expired" : "daily") : "";
-                    if (!kind) throw new Error(result.reason);
-                    const request = new URL("/child/", API_BASE);
-                    request.searchParams.set("web_request", kind);
-                    if (kind !== "daily") request.searchParams.set("host", result.target);
-                    tab.location.replace(request.href);
+                    showWebsiteRestriction(tab, address.hostname, result);
                     return;
                 }
                 tab.location.replace(address.href);

@@ -14,12 +14,9 @@ from usage_queue import UsageQueue
 from monitor import (
     elapsed_foreground_seconds, get_active_app_metadata, get_foreground_app, tracked_app,
 )
-from web_policy import (
-    ADULT_BLOCK_DOMAINS, DEFAULT_BLOCKED_HOSTS, blocked_hosts_for_agent,
-)
 from blocker import (
-    enforce_block_policy, kill_blocked_process, block_websites, sync_blocked_websites, unblock_all_websites,
-    lock_system, extract_domain, matches_app_rule, app_restriction, DEFAULT_BLOCKED_APPS,
+    enforce_block_policy, kill_blocked_process,
+    lock_system, extract_domain, matches_app_rule, app_restriction, process_key, DEFAULT_BLOCKED_APPS,
 )
 from hwid import get_device_hwid, get_machine_info
 from cloud_sync import (
@@ -29,14 +26,15 @@ from lan_discovery import discover_parent_server
 from anti_tamper.supervisor import AntiTamperSupervisor
 from kiosk_lock import show_kiosk_lock, hide_kiosk_lock
 from lock_state import MachineLockState
-from tray_companion import start_tray_companion, stop_tray_companion
+from tray_companion import (
+    set_app_notices_suppressed, show_app_block_notice, start_tray_companion, stop_tray_companion,
+)
 
 _cleaned_up = False
 
 def cleanup_agent():
     """
     Dọn dẹp hệ thống khi tắt ứng dụng trên máy con:
-    - Xóa các mục chặn do ứng dụng thêm vào tệp hosts
     - Đóng màn hình Kiosk khóa nếu đang hiển thị
     - Đóng tiện ích khay hệ thống (System Tray companion)
     """
@@ -45,9 +43,6 @@ def cleanup_agent():
         return
     _cleaned_up = True
     print("\n🧹 [DỌN DẸP] Đang tắt ứng dụng và dọn dẹp hệ thống máy con...")
-    if not unblock_all_websites():
-        print("⚠️ [DỌN DẸP] Chưa gỡ được các mục chặn của ứng dụng trong tệp hosts.")
-
     try:
         hide_kiosk_lock()
     except Exception:
@@ -143,16 +138,14 @@ atexit.register(cleanup_agent)
 BLOCKED_APPS = set()
 APP_QUOTAS = {}
 pending_usage = UsageQueue()
-hosts_synced = False
 last_policy_sync = float("-inf")
-BLOCKED_DOMAINS = DEFAULT_BLOCKED_HOSTS | ADULT_BLOCK_DOMAINS
 
-# Danh sách ứng dụng/web được phụ huynh cho phép
+# Danh sách ứng dụng được phụ huynh cho phép
 ALLOWED_TARGETS = set()
 
 def sync_allowed_rules(*, reset_usage=False):
-    """Apply the latest complete rule set and keep the current policy if the server is offline."""
-    global ALLOWED_TARGETS, BLOCKED_DOMAINS, BLOCKED_APPS, APP_QUOTAS, hosts_synced, last_policy_sync
+    """Apply application rules and keep the current policy if the server is offline."""
+    global ALLOWED_TARGETS, BLOCKED_APPS, APP_QUOTAS, last_policy_sync
     last_policy_sync = time.monotonic()
     pending_usage.flush(send_telemetry)
     try:
@@ -164,12 +157,11 @@ def sync_allowed_rules(*, reset_usage=False):
     if not isinstance(rules, list):
         return False
 
-    blocked_domains = blocked_hosts_for_agent(rules)
     allowed_targets = set()
     blocked_apps = set()
     quotas = {}
     for rule in rules:
-        if rule["rule_type"] == "WEBSITE":
+        if rule["rule_type"] != "APP":
             continue
         if target := extract_domain(rule["target_value"]):
             if rule["action"] == "ALLOW":
@@ -183,10 +175,7 @@ def sync_allowed_rules(*, reset_usage=False):
             elif rule["action"] == "BLOCK":
                 blocked_apps.add(target)
 
-    if not hosts_synced or BLOCKED_DOMAINS != blocked_domains:
-        hosts_synced = sync_blocked_websites(blocked_domains)
     ALLOWED_TARGETS = allowed_targets
-    BLOCKED_DOMAINS = blocked_domains
     BLOCKED_APPS = blocked_apps
     APP_QUOTAS = quotas
     return True
@@ -212,11 +201,14 @@ async def monitor_apps_task():
     poll_interval = 5
     previous_app = None
     previous_sample = time.monotonic()
+    previous_blocks = set()
     while True:
         if time.monotonic() - last_policy_sync >= 30:
             sync_allowed_rules()
 
-        foreground_app = tracked_app(get_foreground_app())
+        foreground_name = get_foreground_app()
+        foreground_target = process_key(foreground_name or "")
+        foreground_app = tracked_app(foreground_name)
         now = time.monotonic()
         seconds = elapsed_foreground_seconds(previous_app, foreground_app, now - previous_sample, poll_interval)
         previous_app, previous_sample = foreground_app, now
@@ -228,6 +220,8 @@ async def monitor_apps_task():
 
         pending_usage.flush(send_telemetry)
 
+        blocked_now = set()
+        notice_shown = False
         for app in get_active_app_metadata():
             app_name = app.get("app_name", "")
             restriction = app_restriction(app_name, ALLOWED_TARGETS, BLOCKED_APPS, DEFAULT_BLOCKED_APPS, APP_QUOTAS)
@@ -236,6 +230,12 @@ async def monitor_apps_task():
             if app_name == previous_app:
                 previous_app = None
             category, reason = restriction
+            target = process_key(app_name)
+            blocked_now.add(target)
+            should_show_notice = target == foreground_target if foreground_target else target not in previous_blocks
+            if should_show_notice and not notice_shown:
+                show_app_block_notice(app_name, reason)
+                notice_shown = True
             enforce_block_policy(app_name, reason, "Phụ huynh")
 
             try:
@@ -252,6 +252,7 @@ async def monitor_apps_task():
             except (OSError, ValueError):
                 pass
 
+        previous_blocks = blocked_now
         await asyncio.sleep(poll_interval)
 
 def apply_manual_lock(locks, locked):
@@ -348,17 +349,22 @@ async def main():
             print("Hãy tạo mã ghép nối trong hồ sơ trẻ và dùng --pair-code để đăng ký máy.")
             return
 
-        locks = MachineLockState(
-            lambda notice: show_kiosk_lock(notice, BACKEND_HTTP), hide_kiosk_lock, lock_system,
-        )
+        def show_lock(notice):
+            set_app_notices_suppressed(True)
+            show_kiosk_lock(notice, BACKEND_HTTP)
+
+        def hide_lock():
+            hide_kiosk_lock()
+            set_app_notices_suppressed(False)
+
+        locks = MachineLockState(show_lock, hide_lock, lock_system)
         locks.set_manual(DEVICE_CONFIG.get("manual_locked") is True)
         start_tray_companion(BACKEND_HTTP)
         p_cfg = fetch_parent_config(DEVICE_HWID, BACKEND_HTTP)
         if p_cfg:
             print(f"📥 [ĐỒNG BỘ]: Hạn mức: {p_cfg.get('daily_limit_minutes')}p | Giới nghiêm: {p_cfg.get('bedtime')}")
 
-        if not sync_allowed_rules():
-            block_websites(BLOCKED_DOMAINS)
+        sync_allowed_rules()
         usage_changed = asyncio.Event()
         await asyncio.gather(
             monitor_apps_task(),
@@ -369,10 +375,6 @@ async def main():
         cleanup_agent()
 
 if __name__ == "__main__":
-    if "--unblock-all" in sys.argv:
-        _cleaned_up = True
-        sys.exit(0 if unblock_all_websites() else 1)
-
     # Xử lý các cờ dòng lệnh
     if "--pair-code" in sys.argv:
         idx = sys.argv.index("--pair-code")

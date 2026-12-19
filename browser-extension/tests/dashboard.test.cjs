@@ -102,6 +102,40 @@ test("the child dashboard applies the latest manual lock state after reconnectin
     assert(overlay.classList.contains("hidden"));
 });
 
+test("a website denial stays in the opened tab and only offers permitted requests", async () => {
+    const reason = "<img src=x> Trang này cần xin phép.";
+    const cases = [
+        [{}, [], []],
+        [{ requires_permission: true }, ["Xin phép"], ["?web_request=ask&host=lesson.example"]],
+        [{ is_expired: true, time_limit_minutes: 15 }, ["Xin thêm giờ"], ["?web_request=expired&host=lesson.example"]],
+        [{ is_expired: true }, ["Xin thêm giờ"], ["?web_request=daily"]],
+        [{ requires_permission: true, target: "javascript:alert(1)" }, [], []],
+    ];
+    for (const [rules, labels, queries] of cases) {
+        const child = dashboard("child", async (url, options) => {
+            assert.equal(url, origin + "/check-permission/");
+            assert.deepEqual(JSON.parse(options.body), { target: "lesson.example", rule_type: "WEBSITE" });
+            return { ok: true, json: async () => ({ allowed: false, reason, target: "lesson.example", ...rules }) };
+        });
+        const element = name => ({
+            name, children: [], append(...children) { this.children.push(...children); },
+            replaceChildren(...children) { this.children = children; },
+            set innerHTML(_) { assert.fail("The permission explanation must be rendered as text"); },
+        });
+        const page = { head: element("head"), body: element("body"), documentElement: {}, createElement: element };
+        child.context.URL = URL;
+        child.context.window.open = () => ({ document: page, close: assert.fail, location: { replace: assert.fail } });
+
+        await child.run('openWebsite("https://lesson.example/path?private=1")');
+        const [heading, host, explanation, actions] = page.body.children[0].children;
+        assert.equal(heading.textContent, "Trang web đang bị chặn");
+        assert.equal(host.textContent, "lesson.example");
+        assert.equal(explanation.textContent, reason);
+        assert.deepEqual(actions.children.map(link => link.textContent), [...labels, "Về Góc Của Con"]);
+        assert.deepEqual(actions.children.map(link => link.href), [...queries, ""].map(query => origin + "/child/" + query));
+    }
+});
+
 test("the child dashboard waits for a slow extension response without claiming it is missing", async () => {
     const child = dashboard("child", async () => ({ ok: true, json: async () => ({ token: "test-session" }) }));
     let finishConnect;

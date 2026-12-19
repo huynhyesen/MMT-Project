@@ -1,4 +1,4 @@
-"""Shared hostname policy for the server, browser extension and child Agent."""
+"""Server-side hostname policy based on the browser extension's adult rules."""
 
 import json
 import os
@@ -74,22 +74,3 @@ def is_adult_host(host):
     ) or any(
         pattern.match(f"https://{host}/") for pattern in ADULT_FILTERS
     )
-
-
-DEFAULT_BLOCKED_HOSTS = frozenset({"youtube.com", "facebook.com", "discord.com", "tiktok.com"})
-ADULT_BLOCK_DOMAINS = frozenset(host for host in ADULT_HOSTS if "." in host)
-
-
-def blocked_hosts_for_agent(rules):
-    """Apply the device's current website policy and the built-in adult filter."""
-    blocked = set(ADULT_BLOCK_DOMAINS)
-    for rule in rules:
-        if rule["rule_type"] != "WEBSITE":
-            continue
-        host = normalize_host(rule["target_value"])
-        if not host:
-            continue
-        if (rule["action"] == "BLOCK" or is_adult_host(host)
-                or (rule["action"] == "ASK" and host in DEFAULT_BLOCKED_HOSTS)):
-            blocked.add(host)
-    return blocked

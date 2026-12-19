@@ -6,9 +6,9 @@ import subprocess
 from pathlib import Path
 
 if __package__:
-    from .linux_runtime import require_admin_owned, validate_runtime
+    from .linux_runtime import validate_runtime
 else:
-    from linux_runtime import require_admin_owned, validate_runtime
+    from linux_runtime import validate_runtime
 
 SERVICE_NAME = "parental-control-agent.service"
 SYSTEMD_PATH = f"/etc/systemd/system/{SERVICE_NAME}"
@@ -29,18 +29,17 @@ RestartSec=2s
 KillMode=control-group
 StandardOutput=journal
 StandardError=journal
-Environment={hosts_environment}
 
 # Lớp bảo vệ bổ sung chống can thiệp từ người dùng thường
 ProtectSystem=full
 ProtectHome=read-only
-ReadWritePaths={hosts_path} {agent_dir}
+ReadWritePaths={agent_dir}
 
 [Install]
 WantedBy=multi-user.target
 """
 
-def generate_service_file(working_dir: str = "", python_path: str = "", hosts_path: str = "/etc/hosts") -> str:
+def generate_service_file(working_dir: str = "", python_path: str = "") -> str:
     """Tạo nội dung file cấu hình Systemd unit."""
     base_dir = working_dir or os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
     py_bin = python_path or os.path.join(base_dir, ".venv", "bin", "python3")
@@ -54,8 +53,6 @@ def generate_service_file(working_dir: str = "", python_path: str = "", hosts_pa
         python_path=systemd_arg(py_bin),
         agent_script=systemd_arg(agent_script),
         agent_dir=systemd_arg(os.path.dirname(agent_script)),
-        hosts_path=systemd_arg(hosts_path),
-        hosts_environment=systemd_arg(f"HOSTS_PATH={hosts_path}"),
     )
 
 def service_unit():
@@ -80,13 +77,11 @@ def install_systemd_daemon() -> bool:
     try:
         base_dir = Path(__file__).resolve().parents[2]
         py_bin = base_dir / ".venv" / "bin" / "python3"
-        hosts_path = Path(os.getenv("HOSTS_PATH") or "/etc/hosts").resolve(strict=True)
-        require_admin_owned(hosts_path)
         validate_runtime(base_dir, py_bin)
         with (base_dir / "agent" / "config.local.json").open(encoding="utf-8") as file:
             if not json.load(file).get("device_credential"):
                 raise ValueError("Hãy ghép nối máy con trước khi cài dịch vụ.")
-        content = generate_service_file(str(base_dir), str(py_bin), str(hosts_path))
+        content = generate_service_file(str(base_dir), str(py_bin))
         service_name, service_path = service_unit()
         with open(service_path, "w", encoding="utf-8") as f:
             f.write(content)

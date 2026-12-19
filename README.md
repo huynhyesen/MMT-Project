@@ -1,6 +1,6 @@
 # Quản lý máy tính của trẻ
 
-Ứng dụng giúp phụ huynh quản lý thời gian sử dụng máy tính của trẻ trên Windows và Linux. Mỗi hồ sơ trẻ ghép với một máy. Phụ huynh đặt giới hạn và duyệt yêu cầu trên dashboard web, còn Agent trên máy con áp dụng các quy tắc.
+Ứng dụng giúp phụ huynh quản lý thời gian sử dụng máy tính của trẻ trên Windows và Linux. Mỗi hồ sơ trẻ ghép với một máy. Phụ huynh đặt giới hạn và duyệt yêu cầu trên dashboard web. Agent áp dụng quy tắc cho ứng dụng trên máy con, còn tiện ích Chrome/Edge áp dụng quy tắc cho trang web trong hồ sơ trình duyệt đã cài tiện ích.
 
 ## Chức năng
 
@@ -23,7 +23,7 @@ git clone --branch main https://github.com/huynhyesen/MMT-Project.git quan-ly-ma
 cd quan-ly-may-con
 ```
 
-Trên máy con chạy Linux, phụ huynh cài bản Agent vào thư mục do quản trị viên quản lý. Launcher cần quyền ghi vào `/etc/hosts` và kiểm tra quyền sở hữu của mã nguồn cùng môi trường Python trước khi chạy. Dùng tài khoản quản trị để lấy bản cài mới, ưu tiên `/opt`.
+Trên máy con chạy Linux, phụ huynh cài Agent vào thư mục do quản trị viên quản lý. Launcher kiểm tra quyền sở hữu của mã nguồn và môi trường Python trước khi chạy với quyền quản trị. Dùng tài khoản quản trị để lấy bản cài mới, ưu tiên `/opt`.
 
 ```bash
 sudo sh -c 'umask 022; git clone --branch main https://github.com/huynhyesen/MMT-Project.git /opt/quan-ly-may-con'
@@ -68,7 +68,7 @@ Máy con đã ghép nối dùng địa chỉ đã lưu. Khi máy phụ huynh đ�
 
 ### 3. Bật đếm giờ web và lọc 18+
 
-Cài tiện ích trong hồ sơ Chrome hoặc Edge mà trẻ sử dụng trên máy con.
+Cài tiện ích trong từng hồ sơ Chrome hoặc Edge mà trẻ sử dụng trên máy con để áp dụng các quy tắc web trong hồ sơ đó.
 
 1. Mở `chrome://extensions` hoặc `edge://extensions`.
 2. Bật **Chế độ dành cho nhà phát triển**, chọn **Tải tiện ích đã giải nén** (*Load unpacked*) và chọn thư mục `browser-extension` trong dự án.
@@ -94,7 +94,7 @@ Tiện ích kiểm tra tiêu đề, mô tả và một số đề mục hiển t
 
 Máy phụ huynh có thể đặt `ADULT_DOMAINS_FILE` trỏ tới một file UTF-8 với mỗi tên miền trên một dòng. Backend đọc lại file định kỳ và gửi danh sách bổ sung cho tiện ích. Có thể cập nhật file từ một nguồn đã kiểm duyệt mà không gửi lịch sử duyệt web ra ngoài hệ thống. File hỗ trợ tối đa 10.000 tên miền và dung lượng tối đa khoảng 1 MiB.
 
-Agent áp dụng quy tắc ứng dụng theo tên tiến trình, ví dụ `RobloxPlayerBeta.exe` hoặc `roblox`. Với quy tắc **Cho mở** có hạn mức riêng, Agent đóng ứng dụng khi chạm hạn mức đo được. Thời gian web trong Chrome/Edge tiếp tục được quản lý theo tên miền. Chế độ giám sát tiến trình chỉ chạy khi Agent được khởi động riêng với `--supervisor`. API `/ai/content-check` kiểm tra tên miền và cảnh báo khi văn bản được gửi vào khớp từ khóa. Phiên bản hiện tại chưa có mô hình AI quét nội dung trang, hình ảnh hoặc màn hình của trẻ.
+Agent áp dụng quy tắc ứng dụng theo tên tiến trình, ví dụ `RobloxPlayerBeta.exe` hoặc `roblox`. Với quy tắc **Cho mở** có hạn mức riêng, Agent đóng ứng dụng khi chạm hạn mức đo được. Thời gian web trong Chrome/Edge được quản lý theo tên miền. Tùy chọn `--supervisor` khởi động lại Agent nếu tiến trình Agent dừng ngoài dự kiến. API `/ai/content-check` kiểm tra tên miền và cảnh báo khi văn bản được gửi vào khớp từ khóa. Phiên bản hiện tại chưa có mô hình AI quét nội dung trang, hình ảnh hoặc màn hình của trẻ.
 
 ### 4. Đặt giờ giới nghiêm
 
@@ -104,19 +104,25 @@ Giờ giới nghiêm, hạn mức và báo cáo trong ngày đều theo múi gi�
 
 Các lượt duyệt mở web/app và cộng giờ được cấp trong ngày hiện tại. Chúng hết hiệu lực lúc 00:00 theo múi giờ áp dụng. Hạn mức gốc do phụ huynh đặt được lưu riêng.
 
+### Thông báo khi web hoặc ứng dụng bị chặn
+
+Khi một trang web bị chặn, tab đó hiển thị tên miền và lý do. Nút **Xin phép** hoặc **Xin thêm giờ** xuất hiện khi quy tắc cho phép gửi yêu cầu tương ứng.
+
+Khi Agent đóng ứng dụng bị chặn hoặc đã hết hạn mức riêng, trẻ thấy một cửa sổ nhỏ có tên ứng dụng, lý do và nút **Đóng**. Chạy Agent bằng launcher trong phiên đồ họa của máy con với Python có Tkinter để hiện cửa sổ này. Kiosk toàn màn hình chỉ dùng khi hết hạn mức ngày, đến giờ giới nghiêm hoặc phụ huynh khóa máy.
+
 ### 5. Chạy Agent dưới dạng dịch vụ nền
 
 Sau khi ghép nối, dừng launcher trước khi chuyển sang dịch vụ. Dịch vụ chạy ngoài phiên đăng nhập đồ họa. Nếu cần tiện ích khay hệ thống, khóa bằng giao diện hoặc đo thời lượng ứng dụng ở tiền cảnh, hãy tiếp tục chạy launcher trong phiên đăng nhập của máy con.
 
-- Trên Linux dùng systemd, vào `/opt/quan-ly-may-con` rồi chạy `sudo /usr/bin/python3 -Es agent/anti_tamper/systemd_service.py --install`. Dùng `--uninstall` để gỡ dịch vụ.
+- Trên Linux dùng systemd, vào `/opt/quan-ly-may-con` rồi chạy `sudo /usr/bin/python3 -Es agent/anti_tamper/systemd_service.py --install` để cài hoặc cập nhật cấu hình dịch vụ. Dùng `--uninstall` để gỡ dịch vụ.
 - Trên Windows, dùng bản Python cài cho tất cả người dùng và đặt bản cài Agent cùng môi trường ảo trong `Program Files`, với quyền ghi dành cho quản trị viên. Chạy `.venv\Scripts\python.exe agent\anti_tamper\windows_service.py` để tạo script PowerShell, rồi chạy script đó trong PowerShell đã mở bằng quyền quản trị.
 
 ## Cập nhật và khôi phục
 
 - Khi cập nhật, tắt Backend và Agent rồi sao lưu `backend/app.db` trên máy phụ huynh. Trong thư mục dự án đang ở nhánh `main`, chạy `git pull --ff-only origin main`. Với máy con Linux, chạy `sudo sh -c 'umask 022; git -C /opt/quan-ly-may-con pull --ff-only origin main'`. Khởi động lại Backend và Agent, sau đó bấm **Tải lại** trên thẻ tiện ích Chrome/Edge.
-- Nếu dùng biến môi trường trong launcher riêng hoặc cấu hình triển khai, dùng các tên `PARENT_PASSWORD`, `DB_PATH`, `ADULT_DOMAINS_FILE` và `HOSTS_PATH`. Phụ huynh đặt `HOSTS_PATH` bằng quyền quản trị nếu dùng tệp thay thế trên Linux. Sau khi cập nhật cả hai máy và tải lại tiện ích, đăng nhập lại Trạm Phụ Huynh. Mở Góc Của Con từ Agent đã cập nhật để nhập lại PIN.
+- Nếu dùng biến môi trường trong launcher riêng hoặc cấu hình triển khai, dùng các tên `PARENT_PASSWORD`, `DB_PATH` và `ADULT_DOMAINS_FILE`. Sau khi cập nhật cả hai máy và tải lại tiện ích, đăng nhập lại Trạm Phụ Huynh. Mở Góc Của Con từ Agent đã cập nhật để nhập lại PIN.
 - Backend tạo cơ sở dữ liệu khi khởi động lần đầu. Bản cập nhật này thêm các bảng lưu trạng thái khóa và mốc đặt lại vào cơ sở dữ liệu hiện tại. Khi chuyển từ một phiên bản có cấu trúc bảng không tương thích, hãy dừng Backend, chuyển `backend/app.db` sang nơi sao lưu rồi khởi động lại để tạo cơ sở dữ liệu mới. Sau đó tạo lại hồ sơ trẻ và chạy launcher máy con với `--pair` để ghép nối lại.
-- `GoChan_MayCon.bat` và `GoChan_MayCon.sh` dùng để khôi phục khi mục chặn do Agent tạo còn sót trong file `hosts` sau khi Agent đã tắt, chẳng hạn sau một lần tắt máy đột ngột. Agent tự dọn các mục này khi thoát bình thường. Việc chạy công cụ khôi phục chỉ tác động đến lớp chặn qua `hosts`.
+- Nếu máy con còn mục chặn trong tệp `hosts` do Agent phiên bản cũ tạo, hãy dừng bản Agent đó rồi dùng quyền quản trị để dọn các mục có nhãn `AGENT_BLOCK` hoặc `MMT_BLOCK`. Giữ các dòng cấu hình khác trong tệp.
 
 ## Phát triển và kiểm thử
 

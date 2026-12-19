@@ -1,17 +1,6 @@
 import platform
 import os
 
-# Cấu hình IP chuyển hướng cho cả IPv4 và IPv6
-REDIRECT_IP_V4 = "127.0.0.1"
-REDIRECT_IP_V6 = "::1"
-HOSTS_BLOCK_TAG = "AGENT_BLOCK"
-LEGACY_HOSTS_BLOCK_TAG = "MMT_BLOCK"
-
-# Xác định đường dẫn file hosts tùy theo hệ điều hành hoặc biến môi trường tùy chỉnh
-HOSTS_PATH = os.environ.get("HOSTS_PATH") or (
-    r"C:\Windows\System32\drivers\etc\hosts" if platform.system() == "Windows" else "/etc/hosts"
-)
-
 def extract_domain(target: str) -> str:
     """Trích xuất tên miền sạch từ chuỗi URL bất kỳ."""
     if not target:
@@ -102,75 +91,6 @@ def kill_blocked_process(process_target: str):
     return killed
 
 
-def _website_aliases(websites):
-    domains = {extract_domain(website) for website in websites}
-    return {host for domain in domains if domain for host in (domain, f"www.{domain}")}
-
-
-def _update_hosts(blocked=(), unblocked=(), *, replace=False):
-    """Update only entries explicitly marked as owned by the application."""
-    addresses = (REDIRECT_IP_V4, REDIRECT_IP_V6)
-    desired = {(address, host) for address in addresses for host in _website_aliases(blocked)}
-    removed_hosts = _website_aliases(unblocked)
-    try:
-        with open(HOSTS_PATH, encoding="utf-8", errors="surrogateescape", newline="") as file:
-            lines = file.readlines()
-
-        kept = []
-        present = set()
-        for line in lines:
-            hosts, _, comment = line.partition("#")
-            fields = hosts.lower().split()
-            tag = comment.strip()
-            if (
-                len(fields) == 2
-                and fields[0] in (*addresses, "0.0.0.0")
-                and tag in (HOSTS_BLOCK_TAG, LEGACY_HOSTS_BLOCK_TAG)
-            ):
-                address, host = fields
-                if host in removed_hosts or (replace and (address, host) not in desired):
-                    continue
-                if tag == LEGACY_HOSTS_BLOCK_TAG and (address, host) in desired:
-                    continue
-            kept.append(line)
-            if fields:
-                present.update((fields[0], host) for host in fields[1:])
-
-        missing = desired - present
-        if missing:
-            newline = "\r\n" if any(line.endswith("\r\n") for line in lines) else "\n"
-            if kept and not kept[-1].endswith(("\n", "\r")):
-                kept.append(newline)
-            kept.extend(f"{address} {host} # {HOSTS_BLOCK_TAG}{newline}" for address, host in sorted(missing))
-        if kept != lines:
-            with open(HOSTS_PATH, "w", encoding="utf-8", errors="surrogateescape", newline="") as file:
-                file.writelines(kept)
-        return True
-    except OSError as error:
-        print(f"⚠️ [HOSTS] Không thể cập nhật {HOSTS_PATH}: {error}")
-        return False
-
-
-def block_websites(website_list):
-    """Add application blocks without deleting existing entries."""
-    return _update_hosts(blocked=website_list)
-
-
-def unblock_websites(website_list):
-    """Remove application blocks for the specified domains."""
-    return _update_hosts(unblocked=website_list)
-
-
-def sync_blocked_websites(website_list):
-    """Replace the application block list with the current policy."""
-    return _update_hosts(blocked=website_list, replace=True)
-
-
-def unblock_all_websites() -> bool:
-    """Remove application blocks while preserving user and system entries."""
-    return sync_blocked_websites(())
-
-
 def lock_system():
     """
     Khóa màn hình máy tính khi nhận lệnh khẩn cấp hoặc giờ giới nghiêm.
@@ -185,11 +105,3 @@ def lock_system():
             print("🔒 [BLOCKER] Đã gọi lệnh khóa màn hình Linux.")
     except Exception as e:
         print(f"⚠️ [BLOCKER] Không thể khóa hệ thống: {e}")
-
-if __name__ == "__main__":
-    import sys
-    if "--unblock-all" in sys.argv or "-u" in sys.argv:
-        print("🧹 Đang gỡ bỏ toàn bộ quy tắc chặn trong file hosts...")
-        unblock_all_websites()
-    else:
-        print("Sử dụng: python blocker.py --unblock-all (để gỡ bỏ toàn bộ danh sách chặn)")

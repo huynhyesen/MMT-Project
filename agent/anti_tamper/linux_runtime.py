@@ -1,5 +1,6 @@
 """Validate the files used by the Linux Agent before running it as root."""
 
+import argparse
 import os
 from pathlib import Path
 import sys
@@ -42,9 +43,6 @@ def validate_runtime(directory, python_path=None):
     require_admin_owned(root)
     require_admin_owned(root.resolve(strict=True))
     validate_tree(root / "agent")
-    domains = root / "browser-extension" / "adult-rules.json"
-    require_admin_owned(domains)
-    require_admin_owned(domains.resolve(strict=True))
     if python_path is not None:
         interpreter = Path(python_path).absolute()
         reject_misowned(interpreter)
@@ -57,10 +55,11 @@ def validate_runtime(directory, python_path=None):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("directory")
+    parser.add_argument("python_path", nargs="?")
+    args = parser.parse_args()
     try:
-        hosts_path = Path(os.getenv("HOSTS_PATH") or "/etc/hosts").absolute()
-        require_admin_owned(hosts_path)
-        require_admin_owned(hosts_path.resolve(strict=True))
-        validate_runtime(sys.argv[1], sys.argv[2] if len(sys.argv) == 3 else None)
+        validate_runtime(args.directory, args.python_path)
     except (OSError, RuntimeError) as error:
         sys.exit(f"[LỖI] {error} Hãy chạy Agent từ bản cài do quản trị viên quản lý, ví dụ trong /opt.")

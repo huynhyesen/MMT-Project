@@ -232,6 +232,30 @@ test("the browser redirects adult and restricted sites, passing only the domain"
     assert.deepEqual(browser.alerts, [{ host: "test-p0rn.example" }]);
 });
 
+test("the blocked page explains the restriction and links to the matching request in the browser", async () => {
+    const elements = new Map();
+    const document = { getElementById(id) {
+        if (!elements.has(id)) elements.set(id, new EventTarget());
+        return elements.get(id);
+    } };
+    const messages = [];
+    vm.runInNewContext(readFileSync(path.join(folder, "blocked.js"), "utf8"), {
+        document, URL, URLSearchParams, location: { search: "?kind=expired&host=lesson.example" },
+        chrome: { runtime: { sendMessage: async message => {
+            messages.push({ ...message });
+            return { origin, used_seconds: 1800 };
+        } } },
+    });
+    await new Promise(setImmediate);
+    assert.deepEqual(messages, [{ type: "blocked-page", kind: "expired", host: "lesson.example" }]);
+    assert.equal(elements.get("heading").textContent, "Trang web đã hết giờ");
+    assert.equal(elements.get("domain").textContent, "lesson.example");
+    assert.equal(elements.get("explanation").textContent, "Bạn có thể xin thêm thời gian cho trang này.");
+    assert.equal(elements.get("used").textContent, "Đã dùng 30 phút.");
+    assert.equal(elements.get("request").textContent, "Xin thêm giờ");
+    assert.equal(elements.get("request").href, origin + "/child/?web_request=expired&host=lesson.example");
+});
+
 test("the worker records ordinary websites and redirects the active tab when its limit expires", async () => {
     const policy = {
         targets: ["lesson.example"], expired: [], remaining: { "lesson.example": 3 }, track_unrestricted: true

@@ -8,7 +8,77 @@ import webbrowser
 from cloud_sync import child_dashboard_url, device_headers
 from typing import Optional
 
-_tray_root = None
+_tray_stopped = threading.Event()
+_app_notice_lock = threading.Lock()
+_app_notice = None
+_app_notices_suppressed = False
+
+
+def show_app_block_notice(app_name, reason):
+    """Queue the latest blocked-app notice for the desktop UI thread."""
+    global _app_notice
+    with _app_notice_lock:
+        if not _app_notices_suppressed and not _tray_stopped.is_set():
+            _app_notice = (app_name, reason)
+
+
+def set_app_notices_suppressed(suppressed):
+    """Hide app notices while the machine has an active lock."""
+    global _app_notice, _app_notices_suppressed
+    with _app_notice_lock:
+        _app_notices_suppressed = suppressed
+        if suppressed:
+            _app_notice = None
+
+
+def _watch_app_notices(root, tk):
+    popup = tk.Toplevel(root)
+    popup.withdraw()
+    popup.title("Ứng dụng đã bị chặn")
+    popup.resizable(False, False)
+    popup.configure(bg="#0f172a", padx=20, pady=16)
+
+    app_label = tk.Label(popup, bg="#0f172a", fg="#f8fafc", font=("Arial", 12, "bold"), wraplength=300)
+    app_label.pack(anchor="w")
+    reason_label = tk.Label(popup, bg="#0f172a", fg="#cbd5e1", justify="left", wraplength=300)
+    reason_label.pack(anchor="w", pady=(6, 12))
+    displayed = None
+
+    def dismiss():
+        global _app_notice
+        with _app_notice_lock:
+            if _app_notice is displayed:
+                _app_notice = None
+        popup.withdraw()
+
+    tk.Button(popup, text="Đóng", command=dismiss).pack(anchor="e")
+    popup.protocol("WM_DELETE_WINDOW", dismiss)
+    popup.bind("<Escape>", lambda event: dismiss())
+
+    def refresh():
+        nonlocal displayed
+        if _tray_stopped.is_set():
+            root.destroy()
+            return
+        with _app_notice_lock:
+            notice = _app_notice
+        if notice is not displayed:
+            displayed = notice
+            if notice is None:
+                popup.withdraw()
+            else:
+                app_name, reason = notice
+                app_label.configure(text=app_name)
+                reason_label.configure(text=reason)
+                popup.update_idletasks()
+                x = max(0, root.winfo_screenwidth() - popup.winfo_reqwidth() - 28)
+                y = max(0, root.winfo_screenheight() - popup.winfo_reqheight() - 110)
+                popup.geometry(f"+{x}+{y}")
+                popup.deiconify()
+        root.after(100, refresh)
+
+    root.after_idle(refresh)
+
 
 def start_tray_companion(backend_url: str = "http://127.0.0.1:8008") -> Optional[threading.Thread]:
     """
@@ -20,16 +90,16 @@ def start_tray_companion(backend_url: str = "http://127.0.0.1:8008") -> Optional
     if sys.platform != "win32" and not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
         return None
 
+    _tray_stopped.clear()
+
     def open_child_dashboard():
         webbrowser.open(child_dashboard_url(backend_url))
 
     def _gui_loop():
-        global _tray_root
         try:
             import tkinter as tk
 
             root = tk.Tk()
-            _tray_root = root
             root.title("Góc Của Con")
             root.overrideredirect(True) # Bỏ viền cửa sổ chuẩn để làm widget thanh mảnh
             root.attributes("-topmost", True)
@@ -117,6 +187,7 @@ def start_tray_companion(backend_url: str = "http://127.0.0.1:8008") -> Optional
                 root.after(15000, _update_stats)
 
             root.after(1000, _update_stats)
+            _watch_app_notices(root, tk)
             root.mainloop()
         except Exception as e:
             print(f"⚠️ [TRAY COMPANION] Không thể khởi chạy tiện ích khay hệ thống: {e}")
@@ -127,13 +198,10 @@ def start_tray_companion(backend_url: str = "http://127.0.0.1:8008") -> Optional
 
 def stop_tray_companion():
     """Đóng tiện ích khay hệ thống khi tắt Agent."""
-    global _tray_root
-    if _tray_root:
-        try:
-            _tray_root.after(0, _tray_root.destroy)
-        except Exception:
-            pass
-        _tray_root = None
+    global _app_notice
+    with _app_notice_lock:
+        _tray_stopped.set()
+        _app_notice = None
 
 if __name__ == "__main__":
     start_tray_companion("http://127.0.0.1:8008")

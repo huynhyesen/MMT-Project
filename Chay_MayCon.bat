@@ -33,7 +33,7 @@ exit /b 1
 :check_admin
 powershell -NoProfile -Command "if ([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { exit 0 }; exit 1"
 if errorlevel 1 (
-    echo [*] Đang yêu cầu quyền quản trị để quản lý file hosts...
+    echo [*] Đang yêu cầu quyền quản trị để áp dụng quy tắc ứng dụng...
     set "AGENT_SCRIPT=%~f0"
     set "AGENT_DIR=%~dp0"
     powershell -NoProfile -Command "$launch = @{FilePath=$env:AGENT_SCRIPT; WorkingDirectory=$env:AGENT_DIR; Verb='RunAs'; PassThru=$true}; $launchArgs=@(); if ($env:AGENT_PAIR) {$launchArgs+='--pair'}; if ($env:AGENT_SERVER) {$launchArgs+=@('--server',([string][char]34 + $env:AGENT_SERVER + [char]34))}; if ($launchArgs.Count) {$launch.ArgumentList=$launchArgs}; try {$process = Start-Process @launch -Wait -ErrorAction Stop; exit $process.ExitCode} catch {exit 1}"
@@ -127,7 +127,7 @@ if not defined pcode (
     exit /b 1
 )
 python "agent\agent_main.py" --pair-code "!pcode!" --server "!pserver!"
-goto cleanup
+goto agent_exit
 
 :run_agent
 echo [*] Đang khởi chạy Trợ lý An toàn...
@@ -137,14 +137,7 @@ if defined pserver (
     python "agent\agent_main.py"
 )
 
-:cleanup
+:agent_exit
 set "agent_status=%errorlevel%"
-python -c "from agent.blocker import unblock_all_websites; raise SystemExit(0 if unblock_all_websites() else 1)"
-if errorlevel 1 (
-    echo [LỖI] Chưa gỡ được các mục chặn của ứng dụng trong tệp hosts.
-    if "!agent_status!"=="0" set "agent_status=1"
-) else (
-    ipconfig /flushdns >nul 2>&1
-)
 pause
 exit /b %agent_status%

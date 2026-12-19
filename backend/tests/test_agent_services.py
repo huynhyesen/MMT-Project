@@ -18,10 +18,10 @@ def test_linux_runtime_rejects_group_writable_files(monkeypatch, tmp_path):
         linux_runtime.reject_misowned(entry)
 
 
-def test_systemd_mounts_hosts_and_config_directory_writable():
-    unit = systemd_service.generate_service_file("/opt/Child Agent", "/usr/bin/python3", "/etc/alternate hosts")
-    assert 'ReadWritePaths="/etc/alternate hosts" "/opt/Child Agent/agent"' in unit
-    assert 'Environment="HOSTS_PATH=/etc/alternate hosts"' in unit
+def test_systemd_mounts_only_agent_config_directory_writable():
+    unit = systemd_service.generate_service_file("/opt/Child Agent", "/usr/bin/python3")
+    assert 'ReadWritePaths="/opt/Child Agent/agent"' in unit.splitlines()
+    assert "HOSTS_PATH" not in unit
     assert 'ExecStart=:"/usr/bin/python3" -u -E -s "/opt/Child Agent/agent/agent_main.py"' in unit
 
 

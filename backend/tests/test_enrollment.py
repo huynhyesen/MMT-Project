@@ -354,16 +354,9 @@ def test_youtube_approval_counts_as_entertainment(parent_credentials, monkeypatc
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
 
-    from agent import blocker
-    from agent.web_policy import blocked_hosts_for_agent
-
     engine = create_engine(f"sqlite:///{tmp_path / 'youtube.db'}")
     models.Base.metadata.create_all(engine)
     monkeypatch.setattr(database, "SessionLocal", sessionmaker(bind=engine))
-    hosts_file = tmp_path / "hosts"
-    manual_entry = "192.0.2.1 www.youtube.com # local override\n"
-    hosts_file.write_text(manual_entry)
-    monkeypatch.setattr(blocker, "HOSTS_PATH", str(hosts_file))
     try:
         with (
             TestClient(main.app, headers=basic(parent_credentials)) as parent,
@@ -380,10 +373,9 @@ def test_youtube_approval_counts_as_entertainment(parent_credentials, monkeypatc
             })
             assert login.status_code == 200
 
-            before = blocked_hosts_for_agent(agent.get("/rules/").json())
-            assert "youtube.com" in before
-            blocker.block_websites(before)
-            assert "127.0.0.1 youtube.com # AGENT_BLOCK" in hosts_file.read_text()
+            before = child_browser.get("/web-tracking/session").json()
+            assert "youtube.com" in before["ask"]
+            assert "youtube.com" not in before["targets"]
 
             pending = child_browser.post("/requests/", json={
                 "request_type": "PERMISSION_WEB", "target_detail": "https://www.youtube.com/",
@@ -393,20 +385,13 @@ def test_youtube_approval_counts_as_entertainment(parent_credentials, monkeypatc
             request_id = pending.json()["id"]
             assert parent.patch(f"/requests/{request_id}", json={"status": "APPROVED"}).status_code == 200
 
-            after = blocked_hosts_for_agent(agent.get("/rules/").json())
-            assert "youtube.com" not in after
-            assert before - after == {"youtube.com"}
-            blocker.unblock_websites(before - after)
-            blocker.block_websites(after)
-            assert "127.0.0.1 youtube.com # AGENT_BLOCK" not in hosts_file.read_text()
-            assert manual_entry in hosts_file.read_text()
-
             target = {"target": "https://www.youtube.com/", "rule_type": "WEBSITE"}
             permission = child_browser.post("/check-permission/", json=target).json()
             assert permission["allowed"] is True
             assert permission["time_limit_minutes"] == 30
 
             session = child_browser.get("/web-tracking/session").json()
+            assert "youtube.com" not in session["ask"]
             assert "youtube.com" in session["targets"]
             extension.headers["Authorization"] = f"Bearer {session['token']}"
             assert extension.post("/web-tracking/usage", json={
