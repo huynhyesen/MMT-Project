@@ -62,17 +62,11 @@ class ConnectionManager:
 
         return len(connections) > len(failed)
 
-    async def broadcast_text(
-        self,
-        message: str,
-        sender_ws: Optional[WebSocket] = None
-    ):
+    async def broadcast_json(self, data: dict):
+        message = json.dumps(data, ensure_ascii=False)
         failed = []
 
         for websocket in list(self.active_connections):
-            if websocket == sender_ws:
-                continue
-
             try:
                 await websocket.send_text(message)
             except Exception:
@@ -80,16 +74,5 @@ class ConnectionManager:
 
         for websocket in failed:
             self.disconnect(websocket)
-
-    async def broadcast_json(
-        self,
-        data: dict,
-        sender_ws: Optional[WebSocket] = None
-    ):
-        await self.broadcast_text(
-            json.dumps(data, ensure_ascii=False),
-            sender_ws=sender_ws
-        )
-
 
 manager = ConnectionManager()

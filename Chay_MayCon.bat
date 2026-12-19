@@ -6,7 +6,7 @@ title Trợ lý an toàn máy con
 :: ========================================================
 :: 0. CỐ ĐỊNH THƯ MỤC LÀM VIỆC & TỰ ĐỘNG YÊU CẦU QUYỀN ADMIN
 :: ========================================================
-cd /d "%~dp0"
+cd /d "%~dp0" || exit /b 1
 
 set "AGENT_PAIR="
 set "AGENT_SERVER="
@@ -17,17 +17,20 @@ if /i "%~1"=="--pair" (
     shift
     goto read_args
 )
-if /i "%~1"=="--server" (
-    if "%~2"=="" (
-        echo [LỖI] Thiếu địa chỉ sau --server.
-        exit /b 1
-    )
-    set "AGENT_SERVER=%~2"
-    shift
-    shift
-    goto read_args
-)
+if /i "%~1"=="--server" goto read_server
 echo Cách dùng: Chay_MayCon.bat [--pair] [--server ĐỊA_CHỈ]
+exit /b 1
+
+:read_server
+set "AGENT_SERVER=%~2"
+if not defined AGENT_SERVER goto missing_server
+if "!AGENT_SERVER:~0,2!"=="--" goto missing_server
+shift
+shift
+goto read_args
+
+:missing_server
+echo [LỖI] Thiếu địa chỉ sau --server.
 exit /b 1
 
 :check_admin
@@ -46,55 +49,34 @@ echo       TRỢ LÝ AN TOÀN MÁY CON
 echo ========================================================
 echo.
 
-:: ========================================================
-:: 1. KIỂM TRA PYTHON (Tránh bẫy Microsoft Store Alias)
-:: ========================================================
-python --version >nul 2>&1
-if %errorlevel% neq 0 (
-    echo [LỖI] Không tìm thấy Python hợp lệ trên máy tính của bạn!
-    echo Vui lòng cài đặt Python 3.11+ và tích chọn "Add python.exe to PATH".
-    echo.
-    pause
-    exit /b 1
-)
-
-:: ========================================================
-:: 2. TẠO MÔI TRƯỜNG ẢO NẾU CHƯA CÓ (Hoặc bị lỗi)
-:: ========================================================
-if not exist ".venv\Scripts\python.exe" (
+set "AGENT_PYTHON=.venv\Scripts\python.exe"
+if not exist "%AGENT_PYTHON%" (
+    python --version >nul 2>&1
+    if errorlevel 1 (
+        echo [LỖI] Hãy cài Python 3.11 trở lên và chọn "Add python.exe to PATH".
+        pause
+        exit /b 1
+    )
     echo [*] Đang tạo môi trường ảo Python ^(.venv^)...
     python -m venv .venv
-    if !errorlevel! neq 0 (
+    if errorlevel 1 (
         echo [LỖI] Không thể tạo môi trường ảo! Hãy kiểm tra lại bộ cài Python.
         pause
         exit /b 1
     )
 )
 
-:: ========================================================
-:: 3. KÍCH HOẠT MÔI TRƯỜNG ẢO
-:: ========================================================
-call ".venv\Scripts\activate.bat"
-
-:: ========================================================
-:: 4. KIỂM TRA VÀ CÀI ĐẶT THƯ VIỆN ĐẦY ĐỦ
-:: ========================================================
-python -c "from websockets.asyncio.client import connect; import psutil, pywintypes, win32api, win32gui, win32process" >nul 2>&1
-if %errorlevel% neq 0 (
+call :check_agent_dependencies
+if errorlevel 1 (
     echo [*] Đang cài đặt / cập nhật thư viện cho Agent...
-    python -m pip install --upgrade pip >nul 2>&1
-    if exist "requirements.txt" (
-        python -m pip install -r requirements.txt
-    ) else (
-        python -m pip install "websockets>=13.0" psutil pywin32
-    )
-    if !errorlevel! neq 0 (
+    "%AGENT_PYTHON%" -m pip install -r requirements.txt
+    if errorlevel 1 (
         echo [LỖI] Cài đặt thư viện thất bại! Vui lòng kiểm tra kết nối Internet.
         pause
         exit /b 1
     )
-    python -c "from websockets.asyncio.client import connect; import psutil, pywintypes, win32api, win32gui, win32process" >nul 2>&1
-    if !errorlevel! neq 0 (
+    call :check_agent_dependencies
+    if errorlevel 1 (
         echo [LỖI] Không thể nạp thư viện đo thời gian ứng dụng trên Windows.
         pause
         exit /b 1
@@ -103,21 +85,18 @@ if %errorlevel% neq 0 (
     echo.
 )
 
-:: ========================================================
-:: 5. Dùng địa chỉ đã lưu cho máy đã ghép nối, trừ khi người dùng chỉ định --server.
-set "pserver=!AGENT_SERVER!"
-set "pair_needed=!AGENT_PAIR!"
-if not exist "agent\config.local.json" set "pair_needed=1"
-if not defined pair_needed goto run_agent
-if defined pserver goto read_pairing_code
+:: Dùng địa chỉ đã lưu cho máy đã ghép nối, trừ khi người dùng chỉ định --server.
+if not exist "agent\config.local.json" set "AGENT_PAIR=1"
+if not defined AGENT_PAIR goto run_agent
+if defined AGENT_SERVER goto read_pairing_code
 
 echo [*] Đang tự động dò tìm máy chủ phụ huynh trong mạng LAN...
 set "default_server=http://127.0.0.1:8008"
-for /f "usebackq delims=" %%i in (`python -c "from agent.lan_discovery import discover_parent_server; print(discover_parent_server(timeout=2.5) or '')" 2^>nul`) do (
+for /f "usebackq delims=" %%i in (`%AGENT_PYTHON% -c "from agent.lan_discovery import discover_parent_server; print(discover_parent_server(timeout=2.5) or '')" 2^>nul`) do (
     set "default_server=%%i"
 )
-set /p "pserver=Địa chỉ máy chủ phụ huynh [!default_server!]: "
-if not defined pserver set "pserver=!default_server!"
+set /p "AGENT_SERVER=Địa chỉ máy chủ phụ huynh [!default_server!]: "
+if not defined AGENT_SERVER set "AGENT_SERVER=!default_server!"
 
 :read_pairing_code
 set "pcode="
@@ -126,18 +105,22 @@ if not defined pcode (
     echo [LỖI] Mã ghép nối không được để trống.
     exit /b 1
 )
-python "agent\agent_main.py" --pair-code "!pcode!" --server "!pserver!"
+"%AGENT_PYTHON%" "agent\agent_main.py" --pair-code "!pcode!" --server "!AGENT_SERVER!"
 goto agent_exit
 
 :run_agent
 echo [*] Đang khởi chạy Trợ lý An toàn...
-if defined pserver (
-    python "agent\agent_main.py" --server "!pserver!"
+if defined AGENT_SERVER (
+    "%AGENT_PYTHON%" "agent\agent_main.py" --server "!AGENT_SERVER!"
 ) else (
-    python "agent\agent_main.py"
+    "%AGENT_PYTHON%" "agent\agent_main.py"
 )
 
 :agent_exit
 set "agent_status=%errorlevel%"
 pause
 exit /b %agent_status%
+
+:check_agent_dependencies
+"%AGENT_PYTHON%" -c "from websockets.asyncio.client import connect; import psutil, pywintypes, win32api, win32gui, win32process" >nul 2>&1
+exit /b %errorlevel%

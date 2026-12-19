@@ -12,10 +12,10 @@ from urllib.parse import urlsplit
 # Nạp các module thành phần cốt lõi của Agent
 from usage_queue import UsageQueue
 from monitor import (
-    elapsed_foreground_seconds, get_active_app_metadata, get_foreground_app, tracked_app,
+    elapsed_foreground_seconds, get_foreground_app, running_app_names, tracked_app,
 )
 from blocker import (
-    enforce_block_policy, kill_blocked_process,
+    kill_blocked_process,
     lock_system, extract_domain, matches_app_rule, app_restriction, process_key, DEFAULT_BLOCKED_APPS,
 )
 from hwid import get_device_hwid, get_machine_info
@@ -222,8 +222,7 @@ async def monitor_apps_task():
 
         blocked_now = set()
         notice_shown = False
-        for app in get_active_app_metadata():
-            app_name = app.get("app_name", "")
+        for app_name in running_app_names():
             restriction = app_restriction(app_name, ALLOWED_TARGETS, BLOCKED_APPS, DEFAULT_BLOCKED_APPS, APP_QUOTAS)
             if not restriction or not kill_blocked_process(app_name):
                 continue
@@ -236,7 +235,7 @@ async def monitor_apps_task():
             if should_show_notice and not notice_shown:
                 show_app_block_notice(app_name, reason)
                 notice_shown = True
-            enforce_block_policy(app_name, reason, "Phụ huynh")
+            print(f"[AGENT] Đã đóng {app_name}. {reason}")
 
             try:
                 alert_payload = json.dumps({
@@ -248,7 +247,8 @@ async def monitor_apps_task():
                     headers={"Content-Type": "application/json", **device_headers(DEVICE_CONFIG)},
                     method="POST",
                 )
-                urllib.request.urlopen(req, timeout=1)
+                with urllib.request.urlopen(req, timeout=1):
+                    pass
             except (OSError, ValueError):
                 pass
 

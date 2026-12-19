@@ -119,16 +119,3 @@ class AITextAnalyzer:
             "reason": None,
             "suggested_action": "ALLOW"
         }
-
-if __name__ == "__main__":
-    analyzer = AITextAnalyzer()
-    samples = [
-        "Cách giải bài tập phương trình bậc hai Toán lớp 9",
-        "Xem phim 18+ gái xinh lộ clip nóng Full HD",
-        "Trang chủ cá cược bóng đá tài xỉu trực tuyến uy tín",
-        "Hướng dẫn lập trình Python với Scratch",
-        "Cách tự tử không đau đớn"
-    ]
-    for s in samples:
-        res = analyzer.analyze(s)
-        print(f"Text: '{s}' -> An toàn: {res['is_safe']} | {res.get('label')} ({res.get('confidence')})")

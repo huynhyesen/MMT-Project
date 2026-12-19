@@ -20,8 +20,6 @@ def load_agent_config() -> Dict[str, Any]:
         "is_paired": False,
         "pairing_code": "",
         "backend_url": "http://127.0.0.1:8008",
-        "cloud_relay_ws": "ws://127.0.0.1:8008",
-        "last_sync": None
     }
     path = CONFIG_FILE_PATH if os.path.exists(CONFIG_FILE_PATH) else LEGACY_CONFIG_PATH
     if os.path.exists(path):

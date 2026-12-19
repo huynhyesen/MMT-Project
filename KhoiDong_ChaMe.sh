@@ -15,15 +15,11 @@ echo "      TRẠM PHỤ HUYNH"
 echo "========================================================"
 echo ""
 
-# 1. Kiểm tra Python 3
-if ! command -v python3 >/dev/null 2>&1; then
-    echo "[LỖI] Không tìm thấy Python 3 trên hệ thống!"
-    echo "Hãy cài đặt bằng lệnh: sudo apt update && sudo apt install -y python3 python3-venv python3-pip"
-    exit 1
-fi
-
-# Tạo môi trường ảo nếu chưa có.
 if [ ! -x "$VENV_PYTHON" ]; then
+    if ! command -v python3 >/dev/null 2>&1; then
+        echo "[LỖI] Hãy cài Python 3.11 trở lên và mô-đun venv."
+        exit 1
+    fi
     echo "[*] Đang tạo môi trường ảo Python (.venv)..."
     if ! python3 -m venv "$BASE_DIR/.venv" || [ ! -x "$VENV_PYTHON" ]; then
         echo "[LỖI] Không thể tạo venv. Hãy cài python3-venv rồi thử lại."

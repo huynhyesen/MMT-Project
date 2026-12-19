@@ -13,6 +13,7 @@ def test_browsers_and_system_processes_are_not_counted_as_apps():
     assert monitor.tracked_app("msedge.exe") is None
     assert monitor.tracked_app("google-chrome-stable") is None
     assert monitor.tracked_app("LockApp.exe") is None
+    assert monitor.tracked_app("svchost.exe") is None
     assert monitor.tracked_app("kworker/u9:0") is None
     assert monitor.tracked_app("Photoshop.exe") == "Photoshop.exe"
 

@@ -26,7 +26,7 @@ document.getElementById("back").addEventListener("click", () => {
     else location.replace(dashboard || "about:blank");
 });
 
-chrome.runtime.sendMessage({ type: "blocked-page", kind, host }).then(context => {
+chrome.runtime.sendMessage({ type: "blocked-page" }).then(context => {
     if (!context?.origin) return;
     dashboard = new URL("/child/", context.origin).href;
     if (context.used_seconds != null && ["expired", "daily"].includes(kind)) {

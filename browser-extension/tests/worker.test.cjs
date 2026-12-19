@@ -225,7 +225,7 @@ test("the browser redirects adult and restricted sites, passing only the domain"
     assert(!new RegExp(ask.condition.regexFilter).test("https://other.example/"));
     assert(ask.condition.excludedRequestDomains.includes("127.0.0.1"));
 
-    const context = await browser.message({ type: "blocked-page", kind: "adult", host: "test-p0rn.example" }, {
+    const context = await browser.message({ type: "blocked-page" }, {
         url: extensionOrigin + "blocked.html?kind=adult&host=test-p0rn.example"
     });
     assert.equal(context.origin, origin);
@@ -247,7 +247,7 @@ test("the blocked page explains the restriction and links to the matching reques
         } } },
     });
     await new Promise(setImmediate);
-    assert.deepEqual(messages, [{ type: "blocked-page", kind: "expired", host: "lesson.example" }]);
+    assert.deepEqual(messages, [{ type: "blocked-page" }]);
     assert.equal(elements.get("heading").textContent, "Trang web đã hết giờ");
     assert.equal(elements.get("domain").textContent, "lesson.example");
     assert.equal(elements.get("explanation").textContent, "Bạn có thể xin thêm thời gian cho trang này.");

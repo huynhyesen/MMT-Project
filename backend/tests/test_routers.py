@@ -99,7 +99,6 @@ def mock_relay_manager(monkeypatch):
     monkeypatch.setattr(relay, "resolve_device", lambda *args, **kwargs: device)
     connect = AsyncMock(side_effect=mock_connect)
     broadcast_json = AsyncMock()
-    broadcast_text = AsyncMock()
     disconnect = MagicMock()
     send_to_device = AsyncMock(return_value=True)
 
@@ -108,9 +107,6 @@ def mock_relay_manager(monkeypatch):
     )
     monkeypatch.setattr(
         relay.manager, "broadcast_json", broadcast_json
-    )
-    monkeypatch.setattr(
-        relay.manager, "broadcast_text", broadcast_text
     )
     monkeypatch.setattr(
         relay.manager, "disconnect", disconnect
@@ -122,10 +118,26 @@ def mock_relay_manager(monkeypatch):
     return {
         "connect": connect,
         "broadcast_json": broadcast_json,
-        "broadcast_text": broadcast_text,
         "disconnect": disconnect,
         "send_to_device": send_to_device,
     }
+
+
+def test_landing_page_uses_the_request_port_and_keeps_the_json_health_response(client):
+    response = client.get("https://local.example:8123/", headers={"Accept": "text/html"})
+    assert response.status_code == 200
+    assert "Đang hoạt động trên cổng 8123" in response.text
+
+    response = client.get("https://local.example/", headers={"Accept": "text/html"})
+    assert "Đang hoạt động trên cổng 443" in response.text
+
+    response = client.get("/", headers={"Accept": "text/html", "Host": "testserver:invalid"})
+    assert response.status_code == 200
+    assert "testserver:invalid" not in response.text
+
+    response = client.get("/")
+    assert response.status_code == 200
+    assert response.json()["parent_portal"] == "/parent/"
 
 
 
@@ -345,7 +357,6 @@ def test_relay_websocket_events_are_scoped(client, mock_relay_manager):
     ]
     assert events[1].args[0] == "parent_dashboard"
     mock_relay_manager["broadcast_json"].assert_not_awaited()
-    mock_relay_manager["broadcast_text"].assert_not_awaited()
 
 
 # ============================================================

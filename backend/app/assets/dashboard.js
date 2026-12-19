@@ -25,3 +25,18 @@ function usageCategories(data) {
 function formatUsageBreakdown(categories) {
     return categories.map(({ label, seconds }) => `${label} ${formatUsageSeconds(seconds)}`).join(" · ");
 }
+
+function requestDesktopNotificationPermission() {
+    if ("Notification" in window && Notification.permission === "default") {
+        Notification.requestPermission();
+    }
+}
+
+function showDesktopNotification(title, body) {
+    if (!("Notification" in window) || Notification.permission !== "granted") return;
+    try {
+        new Notification(title, { body });
+    } catch {
+        // In-page notices are available when the browser cannot show desktop notifications.
+    }
+}

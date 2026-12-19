@@ -9,37 +9,11 @@
     --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-    --color-primary: #2563eb;
-    --color-primary-hover: #1d4ed8;
-    --color-primary-glow: rgba(37, 99, 235, 0.35);
-
     --color-accent-cyan: #38bdf8;
-    --color-accent-emerald: #10b981;
-    --color-accent-amber: #f59e0b;
-    --color-accent-rose: #f43f5e;
-    --color-accent-indigo: #6366f1;
-
     --bg-main: #f8fafc;
-    --bg-card: #ffffff;
-    --bg-sidebar: #0f172a;
-    --bg-sidebar-card: #1e293b;
-
-    --border-light: #e2e8f0;
-    --border-dark: #334155;
-
-    --shadow-soft: 0 4px 20px -2px rgba(0, 0, 0, 0.05), 0 2px 6px -1px rgba(0, 0, 0, 0.02);
-    --shadow-card: 0 10px 30px -4px rgba(15, 23, 42, 0.06), 0 4px 8px -2px rgba(15, 23, 42, 0.03);
-    --shadow-hover: 0 20px 35px -8px rgba(15, 23, 42, 0.12), 0 8px 16px -4px rgba(15, 23, 42, 0.04);
     --shadow-glow: 0 0 25px rgba(56, 189, 248, 0.2);
 
-    --radius-sm: 0.5rem;
-    --radius-md: 0.75rem;
-    --radius-lg: 1rem;
-    --radius-xl: 1.5rem;
-    --radius-2xl: 2rem;
-
     --transition-fast: 150ms cubic-bezier(0.4, 0, 0.2, 1);
-    --transition-bounce: 300ms cubic-bezier(0.34, 1.56, 0.64, 1);
     --transition-smooth: 250ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
@@ -83,13 +57,11 @@ code, kbd, samp, pre, .font-mono {
 }
 
 /* Scrollbar cho Sidebar nền tối */
-aside::-webkit-scrollbar-thumb,
-.dark-scroll::-webkit-scrollbar-thumb {
+aside::-webkit-scrollbar-thumb {
     background: #334155;
 }
 
-aside::-webkit-scrollbar-thumb:hover,
-.dark-scroll::-webkit-scrollbar-thumb:hover {
+aside::-webkit-scrollbar-thumb:hover {
     background: #475569;
 }
 
@@ -123,65 +95,15 @@ aside::-webkit-scrollbar-thumb:hover,
     filter: drop-shadow(0 0 8px rgba(56, 189, 248, 0.5));
 }
 
-/* --- 5. HIỆU ỨNG THẺ & KHỐI NỘI DUNG (CARDS & ELEVATION) --- */
-.card-elevated {
-    background: var(--bg-card);
-    border-radius: var(--radius-xl);
-    border: 1px solid var(--border-light);
-    box-shadow: var(--shadow-card);
-    transition: transform var(--transition-smooth), box-shadow var(--transition-smooth);
-}
-
-.card-elevated:hover {
-    box-shadow: var(--shadow-hover);
-}
-
-.card-interactive {
-    transition: all var(--transition-smooth);
-}
-
-.card-interactive:hover {
-    transform: translateY(-2px);
-    border-color: #cbd5e1;
-    box-shadow: var(--shadow-hover);
-}
-
-/* Glassmorphism Classes */
-.glass-panel {
-    background: rgba(255, 255, 255, 0.85);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
-    border: 1px solid rgba(255, 255, 255, 0.4);
-}
-
-.glass-dark {
-    background: rgba(15, 23, 42, 0.85);
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
-    border: 1px solid rgba(255, 255, 255, 0.08);
-}
-
 /* --- 6. NÚT BẤM & TƯƠNG TÁC (BUTTONS & MICRO-INTERACTIONS) --- */
-button, a.btn {
+button {
     user-select: none;
     -webkit-user-select: none;
     transition: all var(--transition-smooth);
 }
 
-button:active, a.btn:active {
+button:active {
     transform: scale(0.97);
-}
-
-.btn-glow-primary:hover {
-    box-shadow: 0 4px 15px var(--color-primary-glow);
-}
-
-.btn-glow-emerald:hover {
-    box-shadow: 0 4px 15px rgba(16, 185, 129, 0.35);
-}
-
-.btn-glow-rose:hover {
-    box-shadow: 0 4px 15px rgba(244, 63, 94, 0.35);
 }
 
 /* --- 7. Ô NHẬP LIỆU & BIỂU MẪU (INPUTS & FORMS) --- */
@@ -213,14 +135,6 @@ textarea:focus {
     text-shadow: 0 2px 10px rgba(245, 158, 11, 0.35);
 }
 
-.countdown-emerald {
-    text-shadow: 0 2px 10px rgba(16, 185, 129, 0.45);
-}
-
-.countdown-rose {
-    text-shadow: 0 2px 10px rgba(244, 63, 94, 0.45);
-}
-
 /* --- 9. THANH TIẾN TRÌNH & HIỆU ỨNG TỎA SÁNG (PROGRESS BAR & SHIMMER) --- */
 #summary-progress-bar {
     position: relative;
@@ -250,28 +164,6 @@ table tbody tr {
 
 table tbody tr:hover {
     background-color: #f8fafc;
-}
-
-/* --- 11. HUY HIỆU & TRẠNG THÁI (BADGES & PILLS) --- */
-.status-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.375rem;
-    padding: 0.25rem 0.625rem;
-    border-radius: 9999px;
-    font-size: 0.75rem;
-    font-weight: 600;
-}
-
-.status-pulse-emerald {
-    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7);
-    animation: pulseRingEmerald 2s infinite;
-}
-
-@keyframes pulseRingEmerald {
-    0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7); }
-    70% { box-shadow: 0 0 0 6px rgba(16, 185, 129, 0); }
-    100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
 }
 
 /* --- 12. THÔNG BÁO TOAST & ANIMATIONS --- */
@@ -313,17 +205,6 @@ table tbody tr:hover {
 @keyframes pulseSubtle {
     0%, 100% { opacity: 1; transform: scale(1); }
     50% { opacity: 0.85; transform: scale(1.02); }
-}
-
-/* Shake nhẹ khi có cảnh báo web lạ */
-.shake-subtle {
-    animation: gentleShake 0.5s ease-in-out;
-}
-
-@keyframes gentleShake {
-    0%, 100% { transform: translateX(0); }
-    20%, 60% { transform: translateX(-4px); }
-    40%, 80% { transform: translateX(4px); }
 }
 
 /* --- 13. RESPONSIVE POLISH CHO THIẾT BỊ DI ĐỘNG --- */

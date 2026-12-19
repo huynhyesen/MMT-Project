@@ -42,16 +42,10 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
             updateSoundUI();
             if (soundEnabled) {
                 playNotificationSound('ting');
-                showToast("🔔 Đã bật âm thanh thông báo và hiện thông báo trên màn hình máy tính!", "success");
+                showToast("🔔 Đã bật âm thanh thông báo.", "success");
                 requestDesktopNotificationPermission();
             } else {
                 showToast("🔕 Đã tắt âm thanh thông báo.", "info");
-            }
-        }
-
-        function requestDesktopNotificationPermission() {
-            if ("Notification" in window && Notification.permission === "default") {
-                Notification.requestPermission();
             }
         }
 
@@ -107,15 +101,6 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
                 }
             } catch (e) {
                 console.warn("Lỗi phát âm thanh:", e);
-            }
-        }
-
-        function showDesktopNotification(title, body) {
-            if (!("Notification" in window)) return;
-            if (Notification.permission === "granted") {
-                try {
-                    new Notification(title, { body: body });
-                } catch (e) {}
             }
         }
 
@@ -218,13 +203,13 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
                             showDesktopNotification("Cảnh báo nội dung", `Nguồn cảnh báo: "${data.source}" (${data.reason})`);
                             showToast(`🚨 Cảnh báo nội dung: "${data.source}" (${data.reason})`, "danger");
                             fetchAlerts();
-                        } else if (data.type === "DEVICE_CREATED" || data.type === "DEVICE_PAIRED" || data.type === "DEVICE_CONNECTED_WAN" || data.type === "DEVICE_DISCONNECTED_WAN") {
+                        } else if (["DEVICE_PAIRED", "DEVICE_CONNECTED_WAN", "DEVICE_DISCONNECTED_WAN"].includes(data.type)) {
                             if (data.type === "DEVICE_PAIRED") {
                                 playNotificationSound('ting');
                                 showToast(`🎉 Thiết bị "${data.device_name}" đã ghép nối thành công!`, "success");
                             }
                             fetchChildren();
-                        } else if (data.type === "PROFILES_UPDATED" || data.type === "CHILD_SWITCHED") {
+                        } else if (data.type === "PROFILES_UPDATED") {
                             fetchChildren().then(fetchUsageStats);
                         } else if (data.type === "CURFEW_UPDATED") {
                             fetchCurfew();
@@ -246,7 +231,7 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
                         } else if (data.type === "USAGE_RESET") {
                             fetchUsageStats();
                             fetchRules();
-                        } else if (data.type === "DAILY_RESET_TRIGGERED" || data.type === "DAILY_RESET") {
+                        } else if (data.type === "DAILY_RESET_TRIGGERED") {
                             fetchUsageStats();
                             fetchRules();
                             fetchRequests();

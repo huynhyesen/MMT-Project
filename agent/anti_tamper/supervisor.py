@@ -59,7 +59,7 @@ class AntiTamperSupervisor:
     def start_worker(self):
         """Khởi động tiến trình Agent con."""
         python_bin = sys.executable
-        cmd = [python_bin, self.target_script, "--supervised"]
+        cmd = [python_bin, self.target_script]
         if self.backend_url:
             cmd.extend(["--server", self.backend_url])
         print(f"🔒 [ANTI-TAMPER] Đang khởi chạy Agent với lớp bảo vệ kép: {' '.join(cmd)}")

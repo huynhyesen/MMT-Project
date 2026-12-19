@@ -111,9 +111,6 @@ class MinimalTelemetryLog(Base):
     duration_seconds = Column(Integer, nullable=False, default=0)
     timestamp = Column(DateTime, server_default=func.now(), default=datetime.utcnow)
 
-# Alias tương thích cho usage_logs
-UsageLog = MinimalTelemetryLog
-
 class ChildRequest(Base):
     __tablename__ = "child_requests"
     device_id = Column(String, ForeignKey("devices.id"), index=True)
@@ -125,8 +122,6 @@ class ChildRequest(Base):
     status = Column(String(20), default="PENDING")    # PENDING, APPROVED, REJECTED
     parent_feedback = Column(Text, nullable=True)
     created_at = Column(DateTime, server_default=func.now(), default=datetime.utcnow)
-
-TimeRequest = ChildRequest
 
 class ChildProfile(Base):
     """Hồ sơ cá nhân của trẻ để đăng nhập và áp dụng cài đặt riêng"""

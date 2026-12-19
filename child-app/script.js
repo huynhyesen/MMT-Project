@@ -47,16 +47,10 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
             updateSoundUI();
             if (soundEnabled) {
                 playNotificationSound('success');
-                showToast("🔔 Đã bật âm thanh & Thông báo!", "emerald");
+                showToast("🔔 Đã bật âm thanh thông báo.", "emerald");
                 requestDesktopNotificationPermission();
             } else {
                 showToast("🔕 Đã tắt âm thanh thông báo.", "rose");
-            }
-        }
-
-        function requestDesktopNotificationPermission() {
-            if ("Notification" in window && Notification.permission === "default") {
-                Notification.requestPermission();
             }
         }
 
@@ -123,15 +117,6 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
                 }
             } catch (e) {
                 console.warn("Lỗi phát âm thanh:", e);
-            }
-        }
-
-        function showDesktopNotification(title, body) {
-            if (!("Notification" in window)) return;
-            if (Notification.permission === "granted") {
-                try {
-                    new Notification(title, { body: body });
-                } catch (e) {}
             }
         }
 
@@ -291,24 +276,10 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
                 fetchChildRequests();
                 fetchAllowedRules();
                 fetchUsageStats();
-            } else if (type === "AI_CONTENT_VIOLATION") {
-                playNotificationSound('alert');
-                showDesktopNotification("Cảnh báo nội dung", data.source || "Cảnh báo từ Agent");
-                const alertEl = document.getElementById("ai-content-alert");
-                if (alertEl) {
-                    document.getElementById("ai-alert-title").innerText = `Cảnh báo nội dung · ${data.source || 'Cửa sổ'}`;
-                    document.getElementById("ai-alert-desc").innerText = data.reason || "Agent đã gửi cảnh báo nội dung.";
-                    alertEl.classList.remove("hidden");
-                }
-                showToast(`Cảnh báo nội dung: ${data.source || 'nội dung vi phạm'}`, "rose");
-            } else if (type === "CHILD_SWITCHED" || type === "PROFILES_UPDATED") {
-                countdownSeconds = -1;
-                fetchActiveChild();
-                fetchUsageStats();
             } else if (type === "CURFEW_UPDATED") {
                 fetchUsageStats();
                 if (currentChild) connectWebTracking();
-            } else if (type === "DAILY_RESET_TRIGGERED" || type === "DAILY_RESET") {
+            } else if (type === "DAILY_RESET_TRIGGERED") {
                 showToast("🌅 Chào ngày mới! Thời gian đã được làm mới tự động.", "emerald");
                 countdownSeconds = -1;
                 fetchAllowedRules();
@@ -571,11 +542,11 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
         const webTrackingMessages = {
             pending: "Đang kết nối với tiện ích lọc web…",
             connected: "Tiện ích đang lọc web và đếm giờ trong hồ sơ trình duyệt này.",
-            unconfigured: "Mở tùy chọn của tiện ích lọc web để xác nhận địa chỉ máy chủ phụ huynh.",
-            "origin-mismatch": "Địa chỉ máy chủ đã thay đổi. Nhờ phụ huynh cập nhật địa chỉ trong tùy chọn tiện ích.",
+            unconfigured: `Mở tùy chọn tiện ích Theo dõi và lọc web rồi lưu địa chỉ ${API_BASE}.`,
+            "origin-mismatch": `Địa chỉ trong tiện ích khác với trang này. Nhờ phụ huynh cập nhật tùy chọn tiện ích thành ${API_BASE}.`,
             "session-expired": "Phiên theo dõi web đã hết hạn. Đang thử kết nối lại.",
             unavailable: "Chưa kết nối được tiện ích lọc web. Góc Của Con sẽ tự thử lại.",
-            "not-detected": "Cài hoặc bật tiện ích Theo dõi và lọc web trên Chrome hoặc Edge.",
+            "not-detected": "Bật tiện ích Theo dõi và lọc web trên Chrome hoặc Edge, rồi tải lại Góc Của Con.",
         };
 
         function showWebTrackingStatus(state) {
@@ -1184,7 +1155,9 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
             fetchChildRequests();
 
             document.addEventListener("visibilitychange", () => {
-                if (!document.hidden && currentChild) fetchUsageStats();
+                if (document.hidden || !currentChild) return;
+                connectWebTracking();
+                fetchUsageStats();
             });
 
             // Định kỳ cập nhật dữ liệu ngầm mỗi 10 giây

@@ -17,6 +17,7 @@ from typing import List, Optional
 from contextlib import asynccontextmanager
 import json
 from . import database, models, schemas, security
+from .routers import devices, relay
 from fastapi.middleware.cors import CORSMiddleware
 
 from .services.classification import (
@@ -58,14 +59,11 @@ models.Base.metadata.create_all(bind=database.engine)
 
 # Kích hoạt dịch vụ tự động nhận diện trên mạng Wi-Fi (UDP LAN Discovery)
 try:
-    import sys
-    AGENT_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "agent")
-    if AGENT_DIR not in sys.path:
-        sys.path.insert(0, AGENT_DIR)
-    from lan_discovery import start_discovery_responder
+    from agent.lan_discovery import start_discovery_responder
+
     start_discovery_responder(http_port=8008)
 except Exception:
-    pass
+    logging.warning("Không thể khởi động tự động dò tìm Backend trong mạng LAN", exc_info=True)
 
 def usage_reset_at_ms(db: Session):
     reset = db.get(models.UsageReset, 1)
@@ -276,7 +274,12 @@ if os.path.exists(CHILD_APP_DIR):
 def read_root(request: Request):
     accept = request.headers.get("accept", "")
     if "text/html" in accept:
-        html_content = """
+        try:
+            port = request.url.port or (443 if request.url.scheme == "https" else 80)
+        except ValueError:
+            port = None
+        status = f"Đang hoạt động trên cổng {port}" if port is not None else "Máy chủ đang hoạt động"
+        html_content = f"""
         <!DOCTYPE html>
         <html lang="vi">
         <head>
@@ -322,7 +325,7 @@ def read_root(request: Request):
                     </a>
                 </div>
                 <div class="text-[11px] text-slate-500 pt-2 border-t border-slate-700">
-                    Đang hoạt động trên cổng 8000 • Hỗ trợ đa thiết bị qua LAN Wi-Fi
+                    {status} • Hỗ trợ đa thiết bị qua LAN Wi-Fi
                 </div>
             </div>
         </body>
@@ -403,18 +406,8 @@ async def remote_message(payload: dict):
     return {"status": "success", "message": "Đã gửi thông điệp tới máy con!"}
 
 
-####    API 
-
-from .routers import devices, relay 
-
 app.include_router(devices.router)
-
 app.include_router(relay.router)
-
-######
-
-
-
 
 text_filter = AITextAnalyzer()
 
@@ -801,7 +794,7 @@ async def record_adult_website_attempt(data: schemas.WebHost, request: Request, 
         raise HTTPException(422, "Tên miền chưa được bộ lọc nhận diện là 18+.")
 
     device = client_device(request)
-    await log_adult_website_attempt(host, device, db)
+    await log_website_alert(host, device, db)
     return {"status": "success"}
 
 
@@ -818,10 +811,6 @@ async def record_content_warning(data: schemas.WebHost, request: Request, db: Se
         category = "SUSPECTED_PLATFORM_CONTENT" if platform else "SUSPECTED_ADULT_WEBSITE"
         await log_website_alert(host, device, db, category=category)
     return {"status": "success"}
-
-
-async def log_adult_website_attempt(host, device, db):
-    await log_website_alert(host, device, db)
 
 
 async def log_website_alert(host, device, db, *, category="ADULT_WEBSITE"):
@@ -913,7 +902,7 @@ async def check_permission(payload: schemas.CheckPermissionRequest, request: Req
     classification = classify_item(target, is_web=bool(is_web))
     if is_web and is_adult_host(host):
         if device:
-            await log_adult_website_attempt(host, device, db)
+            await log_website_alert(host, device, db)
         return {"allowed": False, "target": host, "classification": classification,
                 "reason": "Trang web thuộc nhóm nội dung 18+ bị chặn."}
 

@@ -12,9 +12,9 @@ BROWSER_PROCESSES = {
 }
 
 IGNORE_SYSTEM_PROCS = {
-    "system", "registry", "svchost.exe", "systemd", "kworker", "dbus-daemon",
+    "system", "registry", "svchost", "systemd", "dbus-daemon",
     "pipewire", "pulseaudio", "xorg", "gnome-shell", "bash", "python3", "python",
-    "kthreadd", "pool_workqueue", "rcu_", "irq/", "ksoftirqd", "migration"
+    "kthreadd", "pool_workqueue", "ksoftirqd"
 }
 
 SCREEN_LOCK_PROCESSES = {"lockapp", "logonui", "winlogon", "xscreensaver", "xsecurelock", "light-locker"}
@@ -31,23 +31,10 @@ def tracked_app(app_name):
     return app_name
 
 
-def get_active_app_metadata():
-    """List running processes for enforcement; these entries do not measure elapsed usage."""
-    active_apps = []
-    seen = set()
-    for proc in psutil.process_iter(['name']):
-        try:
-            p_name = proc.info.get('name')
-            if p_name and p_name not in seen:
-                seen.add(p_name)
-                active_apps.append({
-                    "app_name": p_name,
-                    "domain": None,  # Nếu là trình duyệt, chỉ lọc tên miền (domain) an toàn
-                })
-        except (psutil.NoSuchProcess, psutil.AccessDenied):
-            pass
-    return active_apps
-
+def running_app_names():
+    """Return the current process names in their discovery order."""
+    names = (proc.info.get("name") for proc in psutil.process_iter(["name"]))
+    return list(dict.fromkeys(name for name in names if name))
 
 
 def foreground_pid(max_idle_ms=60_000):

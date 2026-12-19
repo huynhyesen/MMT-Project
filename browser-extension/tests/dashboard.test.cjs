@@ -31,14 +31,17 @@ function dashboard(name, fetch) {
                     toggle: (value, force) => force ? classes.add(value) : classes.delete(value),
                 },
                 style: {},
+                addEventListener() {},
             });
         }
         return elements.get(id);
     }
     const context = vm.createContext({
-        window, fetch, AbortSignal, Headers, URLSearchParams, Event, CustomEvent: DashboardEvent,
-        location: { origin, hash: "" },
-        document: { getElementById, querySelectorAll: () => [], documentElement: { dataset: { dashboard: name } } },
+        window, fetch, AbortSignal, Headers, URL, URLSearchParams, Event, CustomEvent: DashboardEvent,
+        location: { origin, href: `${origin}/${name}/`, hash: "" },
+        document: Object.assign(new EventTarget(), {
+            getElementById, querySelectorAll: () => [], documentElement: { dataset: { dashboard: name } },
+        }),
         localStorage: { getItem: () => null },
         setInterval() {},
         setTimeout() {},
@@ -123,7 +126,6 @@ test("a website denial stays in the opened tab and only offers permitted request
             set innerHTML(_) { assert.fail("The permission explanation must be rendered as text"); },
         });
         const page = { head: element("head"), body: element("body"), documentElement: {}, createElement: element };
-        child.context.URL = URL;
         child.context.window.open = () => ({ document: page, close: assert.fail, location: { replace: assert.fail } });
 
         await child.run('openWebsite("https://lesson.example/path?private=1")');
@@ -158,6 +160,30 @@ test("the child dashboard waits for a slow extension response without claiming i
     finishConnect({ status: "connected" });
     await new Promise(setImmediate);
     assert.match(status.textContent, /đang lọc web và đếm giờ/);
+});
+
+test("a visible child dashboard reconnects browser tracking immediately", async () => {
+    const child = dashboard("child");
+    const actions = [];
+    child.context.actions = actions;
+    child.run(`
+        fetchActiveChild = async () => { currentChild = { id: 1 }; };
+        connectWebTracking = () => actions.push("connect");
+        fetchUsageStats = () => actions.push("usage");
+        fetchAllowedRules = () => {};
+        fetchChildRequests = () => {};
+    `);
+    child.context.window.dispatchEvent(new Event("DOMContentLoaded"));
+    await new Promise(setImmediate);
+    assert.deepEqual(actions, ["connect", "usage"]);
+
+    child.context.document.hidden = true;
+    child.context.document.dispatchEvent(new Event("visibilitychange"));
+    assert.deepEqual(actions, ["connect", "usage"]);
+
+    child.context.document.hidden = false;
+    child.context.document.dispatchEvent(new Event("visibilitychange"));
+    assert.deepEqual(actions, ["connect", "usage", "connect", "usage"]);
 });
 
 test("the dashboard replaces a stale countdown once browser usage has been saved", async () => {

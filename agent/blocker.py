@@ -13,21 +13,6 @@ def extract_domain(target: str) -> str:
         t = t[4:]
     return t
 
-def enforce_block_policy(target_name: str, reason: str, author: str):
-    """
-    Thực thi NT4 & NT6: Kiểm tra whitelist và hiển thị thông báo an toàn.
-    """
-    whitelist = ["111.vn", "schoolportal.edu.vn", "emergency", "khanacademy.org", "wikipedia.org", "duolingo.com"]
-    if any(item in target_name.lower() for item in whitelist):
-        return True
-
-    print("\n" + "="*50)
-    print(f"[THÔNG BÁO TỪ HỆ THỐNG AN TOÀN - NT4]")
-    print(f"• Mục bị chặn: {target_name}")
-    print(f"• Lý do: {reason}")
-    print("="*50 + "\n")
-    return False
-
 PROTECTED_PROCESSES = {
     "system", "registry", "idle", "smss", "csrss", "wininit", "winlogon", "logonui",
     "services", "lsass", "svchost", "bash", "sh", "uvicorn", "systemd",
