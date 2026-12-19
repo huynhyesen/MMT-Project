@@ -558,7 +558,7 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
                 const row = document.createElement("div");
                 
                 const isAdult = item.tag === "ADULT";
-                const canSetLimit = childId !== null && !isAdult;
+                const canSetLimit = childId !== null && item.can_set_limit !== false && !isAdult;
                 let remColor = "text-emerald-700 bg-emerald-50 border-emerald-200";
                 let barColor = "bg-emerald-600";
                 if (isAdult || item.is_expired) {

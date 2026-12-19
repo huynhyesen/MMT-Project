@@ -46,6 +46,18 @@ def save_agent_config(cfg: Dict[str, Any]):
             os.unlink(temporary)
 
 
+def persist_backend_url(config, backend_url):
+    if config.get("backend_url") == backend_url:
+        return
+    updated = {**config, "backend_url": backend_url}
+    try:
+        save_agent_config(updated)
+    except OSError as error:
+        print(f"⚠️ [AGENT] Không thể lưu địa chỉ máy chủ đã kết nối: {error}")
+        return
+    config.update(updated)
+
+
 def device_headers(config=None):
     if config is None:
         config = load_agent_config()
@@ -103,6 +115,7 @@ def pair_with_backend(pairing_code: str, backend_http: str = "http://127.0.0.1:8
             cfg.pop("pairing_code", None)
             cfg["device_credential"] = data["device_credential"]
             cfg["backend_url"] = backend_http
+            cfg.pop("manual_locked", None)
             save_agent_config(cfg)
             return data
     except urllib.error.HTTPError as e:

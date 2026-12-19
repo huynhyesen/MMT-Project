@@ -16,12 +16,21 @@
 
 Cài **Python 3.11 trở lên** và Git trên hai máy. Trên Windows, kiểm tra lệnh `python --version` chạy được trong terminal. Trên Linux, cần có `python3`, mô-đun `venv` và quyền `sudo` trên máy con. Khi dùng trong gia đình, hai máy cần kết nối cùng mạng LAN để Agent có thể truy cập Backend.
 
-Lấy nhánh `main` trên cả hai máy.
+Lấy nhánh `main` trên máy phụ huynh và máy con chạy Windows.
 
 ```bash
 git clone --branch main https://github.com/huynhyesen/MMT-Project.git quan-ly-may-con
 cd quan-ly-may-con
 ```
+
+Trên máy con chạy Linux, phụ huynh cài bản Agent vào thư mục do quản trị viên quản lý. Launcher cần quyền ghi vào `/etc/hosts` và kiểm tra quyền sở hữu của mã nguồn cùng môi trường Python trước khi chạy. Dùng tài khoản quản trị để lấy bản cài mới, ưu tiên `/opt`.
+
+```bash
+sudo sh -c 'umask 022; git clone --branch main https://github.com/huynhyesen/MMT-Project.git /opt/quan-ly-may-con'
+cd /opt/quan-ly-may-con
+```
+
+Nếu đang chạy Agent từ thư mục cá nhân, hãy tắt bản đó. Chọn **Đổi máy** trên hồ sơ trẻ để lấy mã mới rồi ghép nối lại từ bản cài trong `/opt`. Giữ mã nguồn và môi trường Python của bản cài thuộc `root`, với quyền đọc cho người dùng thường.
 
 ## Cài đặt và sử dụng
 
@@ -55,7 +64,7 @@ Chay_MayCon.bat --pair
 bash Chay_MayCon.sh --pair
 ```
 
-Máy con đã ghép nối dùng địa chỉ đã lưu. Khi máy phụ huynh đổi IP hoặc cổng, chạy launcher máy con với `--server http://IP_MOI:8008` để dùng địa chỉ mới.
+Máy con đã ghép nối dùng địa chỉ đã lưu. Khi máy phụ huynh đổi IP hoặc cổng, chạy launcher máy con với `--server http://IP_MOI:8008`. Agent lưu địa chỉ mới sau khi Backend xác thực kết nối thiết bị.
 
 ### 3. Bật đếm giờ web và lọc 18+
 
@@ -95,11 +104,18 @@ Giờ giới nghiêm, hạn mức và báo cáo trong ngày đều theo múi gi�
 
 Các lượt duyệt mở web/app và cộng giờ được cấp trong ngày hiện tại. Chúng hết hiệu lực lúc 00:00 theo múi giờ áp dụng. Hạn mức gốc do phụ huynh đặt được lưu riêng.
 
+### 5. Chạy Agent dưới dạng dịch vụ nền
+
+Sau khi ghép nối, dừng launcher trước khi chuyển sang dịch vụ. Dịch vụ chạy ngoài phiên đăng nhập đồ họa. Nếu cần tiện ích khay hệ thống, khóa bằng giao diện hoặc đo thời lượng ứng dụng ở tiền cảnh, hãy tiếp tục chạy launcher trong phiên đăng nhập của máy con.
+
+- Trên Linux dùng systemd, vào `/opt/quan-ly-may-con` rồi chạy `sudo /usr/bin/python3 -Es agent/anti_tamper/systemd_service.py --install`. Dùng `--uninstall` để gỡ dịch vụ.
+- Trên Windows, dùng bản Python cài cho tất cả người dùng và đặt bản cài Agent cùng môi trường ảo trong `Program Files`, với quyền ghi dành cho quản trị viên. Chạy `.venv\Scripts\python.exe agent\anti_tamper\windows_service.py` để tạo script PowerShell, rồi chạy script đó trong PowerShell đã mở bằng quyền quản trị.
+
 ## Cập nhật và khôi phục
 
-- Khi cập nhật, tắt Backend và Agent rồi sao lưu `backend/app.db` trên máy phụ huynh. Trong thư mục dự án đang ở nhánh `main`, chạy `git pull --ff-only origin main` trên hai máy. Khởi động lại Backend và Agent, sau đó bấm **Tải lại** trên thẻ tiện ích Chrome/Edge.
-- Nếu dùng biến môi trường trong launcher riêng hoặc cấu hình triển khai, dùng các tên `PARENT_PASSWORD`, `DB_PATH`, `ADULT_DOMAINS_FILE` và `HOSTS_PATH`. Sau khi cập nhật cả hai máy và tải lại tiện ích, đăng nhập lại Trạm Phụ Huynh. Mở Góc Của Con từ Agent đã cập nhật để nhập lại PIN.
-- Backend tạo cơ sở dữ liệu khi khởi động lần đầu. Khi chuyển từ phiên bản có cấu trúc cơ sở dữ liệu khác, hãy dừng Backend, chuyển `backend/app.db` sang nơi sao lưu rồi khởi động lại để tạo cơ sở dữ liệu mới. Sau đó tạo lại hồ sơ trẻ và chạy launcher máy con với `--pair` để ghép nối lại.
+- Khi cập nhật, tắt Backend và Agent rồi sao lưu `backend/app.db` trên máy phụ huynh. Trong thư mục dự án đang ở nhánh `main`, chạy `git pull --ff-only origin main`. Với máy con Linux, chạy `sudo sh -c 'umask 022; git -C /opt/quan-ly-may-con pull --ff-only origin main'`. Khởi động lại Backend và Agent, sau đó bấm **Tải lại** trên thẻ tiện ích Chrome/Edge.
+- Nếu dùng biến môi trường trong launcher riêng hoặc cấu hình triển khai, dùng các tên `PARENT_PASSWORD`, `DB_PATH`, `ADULT_DOMAINS_FILE` và `HOSTS_PATH`. Phụ huynh đặt `HOSTS_PATH` bằng quyền quản trị nếu dùng tệp thay thế trên Linux. Sau khi cập nhật cả hai máy và tải lại tiện ích, đăng nhập lại Trạm Phụ Huynh. Mở Góc Của Con từ Agent đã cập nhật để nhập lại PIN.
+- Backend tạo cơ sở dữ liệu khi khởi động lần đầu. Bản cập nhật này thêm các bảng lưu trạng thái khóa và mốc đặt lại vào cơ sở dữ liệu hiện tại. Khi chuyển từ một phiên bản có cấu trúc bảng không tương thích, hãy dừng Backend, chuyển `backend/app.db` sang nơi sao lưu rồi khởi động lại để tạo cơ sở dữ liệu mới. Sau đó tạo lại hồ sơ trẻ và chạy launcher máy con với `--pair` để ghép nối lại.
 - `GoChan_MayCon.bat` và `GoChan_MayCon.sh` dùng để khôi phục khi mục chặn do Agent tạo còn sót trong file `hosts` sau khi Agent đã tắt, chẳng hạn sau một lần tắt máy đột ngột. Agent tự dọn các mục này khi thoát bình thường. Việc chạy công cụ khôi phục chỉ tác động đến lớp chặn qua `hosts`.
 
 ## Phát triển và kiểm thử

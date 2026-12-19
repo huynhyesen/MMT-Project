@@ -14,6 +14,7 @@ class TelemetryCreate(BaseModel):
     duration_seconds: int = Field(ge=0)
     event_id: UUID | None = None
     age_seconds: int = Field(default=0, ge=0, le=604800)
+    age_ms: int | None = Field(default=None, ge=0, le=604_800_000)
 
 class WebHost(BaseModel):
     host: str = Field(min_length=1, max_length=253)
@@ -23,6 +24,7 @@ class WebUsageCreate(WebHost):
     duration_seconds: int = Field(ge=1, le=120)
     event_id: UUID | None = None
     usage_day: date | None = None
+    usage_reset_at_ms: int | None = Field(default=None, ge=0)
 
 
 class CheckPermissionRequest(BaseModel):
@@ -73,6 +75,7 @@ class UsageItemResponse(BaseModel):
     remaining_minutes: int # Thời gian còn lại có thể dùng (phút)
     remaining_formatted: str # "Còn 35 phút" hoặc "Không giới hạn" hoặc "Đã hết giờ"
     is_expired: bool # True nếu đã dùng hết giờ giới hạn
+    can_set_limit: bool = True
 
 class UsageStatsResponse(BaseModel): #default 
     total_minutes: int

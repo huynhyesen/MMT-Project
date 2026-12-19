@@ -30,6 +30,7 @@ def test_machine_commands_require_agent_and_mirror_to_child_dashboard(parent_cre
                 return next(row["status"] for row in client.get("/devices/").json() if row["id"] == device_id)
 
             with client.websocket_connect("/ws/agent/child_pc_01") as dashboard:
+                assert dashboard.receive_json() == {"type": "MACHINE_LOCK_STATE", "locked": False, "manual_lock_revision": 0}
                 assert device_status() == "OFFLINE"
                 assert client.post("/relay/command", json=command).status_code == 404
                 assert client.post("/control/lock").status_code == 404
@@ -37,15 +38,24 @@ def test_machine_commands_require_agent_and_mirror_to_child_dashboard(parent_cre
                 assert dashboard.receive_json()["type"] == "MESSAGE"
 
                 with client.websocket_connect(f"/ws/relay/{hwid}", headers=agent_auth) as agent:
+                    assert agent.receive_json()["locked"] is False
                     assert device_status() == "ONLINE_WAN"
                     assert client.post("/relay/command", json=command).status_code == 200
-                    assert agent.receive_json()["type"] == "LOCK_MACHINE"
-                    assert dashboard.receive_json()["type"] == "LOCK_MACHINE"
-                    assert client.post("/control/unlock").status_code == 200
-                    assert agent.receive_json()["type"] == "UNLOCK_MACHINE"
-                    assert dashboard.receive_json()["type"] == "UNLOCK_MACHINE"
+                    for socket in (agent, dashboard):
+                        event = socket.receive_json()
+                        assert (event["type"], event["manual_lock_revision"]) == ("LOCK_MACHINE", 1)
 
-            with client.websocket_connect(f"/ws/relay/{hwid}", headers=agent_auth):
+            with client.websocket_connect("/ws/agent/child_pc_01") as dashboard:
+                assert dashboard.receive_json() == {"type": "MACHINE_LOCK_STATE", "locked": True, "manual_lock_revision": 1}
+                with client.websocket_connect(f"/ws/relay/{hwid}", headers=agent_auth) as agent:
+                    assert agent.receive_json() == {"type": "MACHINE_LOCK_STATE", "locked": True, "manual_lock_revision": 1}
+                    assert client.post("/control/unlock").status_code == 200
+                    for socket in (agent, dashboard):
+                        event = socket.receive_json()
+                        assert (event["type"], event["manual_lock_revision"]) == ("UNLOCK_MACHINE", 2)
+
+            with client.websocket_connect(f"/ws/relay/{hwid}", headers=agent_auth) as agent:
+                assert agent.receive_json() == {"type": "MACHINE_LOCK_STATE", "locked": False, "manual_lock_revision": 2}
                 assert client.post("/relay/command", json={**command, "action": "MESSAGE"}).status_code == 404
         finally:
             assert client.delete(f"/children/{profile['id']}").status_code == 200

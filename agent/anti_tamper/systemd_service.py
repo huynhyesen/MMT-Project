@@ -3,6 +3,12 @@ import os
 import sys
 import platform
 import subprocess
+from pathlib import Path
+
+if __package__:
+    from .linux_runtime import require_admin_owned, validate_runtime
+else:
+    from linux_runtime import require_admin_owned, validate_runtime
 
 SERVICE_NAME = "parental-control-agent.service"
 SYSTEMD_PATH = f"/etc/systemd/system/{SERVICE_NAME}"
@@ -17,32 +23,39 @@ Wants=network-online.target
 Type=simple
 User=root
 WorkingDirectory={working_dir}
-ExecStart=:{python_path} {agent_script}
+ExecStart=:{python_path} -u -E -s {agent_script}
 Restart=always
 RestartSec=2s
 KillMode=control-group
 StandardOutput=journal
 StandardError=journal
-Environment=PYTHONUNBUFFERED=1
+Environment={hosts_environment}
 
 # Lớp bảo vệ bổ sung chống can thiệp từ người dùng thường
 ProtectSystem=full
 ProtectHome=read-only
+ReadWritePaths={hosts_path} {agent_dir}
 
 [Install]
 WantedBy=multi-user.target
 """
 
-def generate_service_file(working_dir: str = "", python_path: str = "") -> str:
+def generate_service_file(working_dir: str = "", python_path: str = "", hosts_path: str = "/etc/hosts") -> str:
     """Tạo nội dung file cấu hình Systemd unit."""
     base_dir = working_dir or os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-    py_bin = python_path or sys.executable
+    py_bin = python_path or os.path.join(base_dir, ".venv", "bin", "python3")
     agent_script = os.path.join(base_dir, "agent", "agent_main.py")
+
+    def systemd_arg(value):
+        return json.dumps(value.replace("%", "%%"), ensure_ascii=False)
 
     return SYSTEMD_TEMPLATE.format(
         working_dir=base_dir.replace("%", "%%"),
-        python_path=json.dumps(py_bin.replace("%", "%%"), ensure_ascii=False),
-        agent_script=json.dumps(agent_script.replace("%", "%%"), ensure_ascii=False),
+        python_path=systemd_arg(py_bin),
+        agent_script=systemd_arg(agent_script),
+        agent_dir=systemd_arg(os.path.dirname(agent_script)),
+        hosts_path=systemd_arg(hosts_path),
+        hosts_environment=systemd_arg(f"HOSTS_PATH={hosts_path}"),
     )
 
 def service_unit():
@@ -64,16 +77,25 @@ def install_systemd_daemon() -> bool:
         print("⚠️ Vui lòng chạy lệnh với quyền Root (sudo) để cài đặt dịch vụ hệ thống.")
         return False
 
-    content = generate_service_file()
-    service_name, service_path = service_unit()
     try:
+        base_dir = Path(__file__).resolve().parents[2]
+        py_bin = base_dir / ".venv" / "bin" / "python3"
+        hosts_path = Path(os.getenv("HOSTS_PATH") or "/etc/hosts").resolve(strict=True)
+        require_admin_owned(hosts_path)
+        validate_runtime(base_dir, py_bin)
+        with (base_dir / "agent" / "config.local.json").open(encoding="utf-8") as file:
+            if not json.load(file).get("device_credential"):
+                raise ValueError("Hãy ghép nối máy con trước khi cài dịch vụ.")
+        content = generate_service_file(str(base_dir), str(py_bin), str(hosts_path))
+        service_name, service_path = service_unit()
         with open(service_path, "w", encoding="utf-8") as f:
             f.write(content)
         print(f"✅ Đã tạo file dịch vụ tại: {service_path}")
 
         # Nạp lại daemon và kích hoạt
         subprocess.run(["systemctl", "daemon-reload"], check=True)
-        subprocess.run(["systemctl", "enable", "--now", service_name], check=True)
+        subprocess.run(["systemctl", "enable", service_name], check=True)
+        subprocess.run(["systemctl", "restart", service_name], check=True)
         print("🚀 [SYSTEMD] Trợ lý an toàn máy con đã được kích hoạt.")
         return True
     except Exception as e:
@@ -100,9 +122,9 @@ def uninstall_systemd_daemon() -> bool:
 
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "--install":
-        install_systemd_daemon()
+        sys.exit(0 if install_systemd_daemon() else 1)
     elif len(sys.argv) > 1 and sys.argv[1] == "--uninstall":
-        uninstall_systemd_daemon()
+        sys.exit(0 if uninstall_systemd_daemon() else 1)
     else:
         print("Mẫu file dịch vụ Systemd sẽ tạo:\n")
         print(generate_service_file())

@@ -19,10 +19,12 @@ from web_policy import (
 )
 from blocker import (
     enforce_block_policy, kill_blocked_process, block_websites, sync_blocked_websites, unblock_all_websites,
-    lock_system, extract_domain, matches_app_rule, app_restriction,
+    lock_system, extract_domain, matches_app_rule, app_restriction, DEFAULT_BLOCKED_APPS,
 )
 from hwid import get_device_hwid, get_machine_info
-from cloud_sync import load_agent_config, device_headers, pair_with_backend, fetch_parent_config
+from cloud_sync import (
+    device_headers, fetch_parent_config, load_agent_config, pair_with_backend, persist_backend_url, save_agent_config,
+)
 from lan_discovery import discover_parent_server
 from anti_tamper.supervisor import AntiTamperSupervisor
 from kiosk_lock import show_kiosk_lock, hide_kiosk_lock
@@ -138,7 +140,6 @@ def get_ws_url(http_url: str):
 BACKEND_HTTP = resolve_backend_url()
 atexit.register(cleanup_agent)
 
-DEFAULT_BLOCKED_KEYWORDS = {"discord", "youtube", "facebook", "tiktok", "roblox"}
 BLOCKED_APPS = set()
 APP_QUOTAS = {}
 pending_usage = UsageQueue()
@@ -149,7 +150,7 @@ BLOCKED_DOMAINS = DEFAULT_BLOCKED_HOSTS | ADULT_BLOCK_DOMAINS
 # Danh sách ứng dụng/web được phụ huynh cho phép
 ALLOWED_TARGETS = set()
 
-def sync_allowed_rules():
+def sync_allowed_rules(*, reset_usage=False):
     """Apply the latest complete rule set and keep the current policy if the server is offline."""
     global ALLOWED_TARGETS, BLOCKED_DOMAINS, BLOCKED_APPS, APP_QUOTAS, hosts_synced, last_policy_sync
     last_policy_sync = time.monotonic()
@@ -176,7 +177,7 @@ def sync_allowed_rules():
                 limit = rule.get("time_limit_minutes", 0) or 0
                 if limit:
                     used = rule.get("used_seconds", 0)
-                    if pending_usage and target in APP_QUOTAS:
+                    if not reset_usage and pending_usage and target in APP_QUOTAS:
                         used = max(used, APP_QUOTAS[target][0])
                     quotas[target] = (used, limit * 60)
             elif rule["action"] == "BLOCK":
@@ -229,7 +230,7 @@ async def monitor_apps_task():
 
         for app in get_active_app_metadata():
             app_name = app.get("app_name", "")
-            restriction = app_restriction(app_name, ALLOWED_TARGETS, BLOCKED_APPS, DEFAULT_BLOCKED_KEYWORDS, APP_QUOTAS)
+            restriction = app_restriction(app_name, ALLOWED_TARGETS, BLOCKED_APPS, DEFAULT_BLOCKED_APPS, APP_QUOTAS)
             if not restriction or not kill_blocked_process(app_name):
                 continue
             if app_name == previous_app:
@@ -253,12 +254,25 @@ async def monitor_apps_task():
 
         await asyncio.sleep(poll_interval)
 
+def apply_manual_lock(locks, locked):
+    if DEVICE_CONFIG.get("manual_locked", False) != locked:
+        try:
+            save_agent_config({**DEVICE_CONFIG, "manual_locked": locked})
+            DEVICE_CONFIG["manual_locked"] = locked
+        except OSError as error:
+            print(f"⚠️ [AGENT] Không lưu được trạng thái khóa máy: {error}")
+    locks.set_manual(locked)
+
+
 async def listen_to_server(locks, usage_changed):
     """Tác vụ kết nối WebSocket / Cloud Relay (Hỗ trợ cả LAN và WAN)."""
     while True:
         try:
             active_uri = get_ws_url(BACKEND_HTTP)
             async with connect(active_uri, additional_headers=device_headers(DEVICE_CONFIG)) as websocket:
+                manual_lock_revision = -1
+                if "--server" in sys.argv:
+                    persist_backend_url(DEVICE_CONFIG, BACKEND_HTTP)
                 print(f"✅ [CLOUD RELAY] Đã kết nối kênh từ xa ({active_uri}) cho thiết bị: {DEVICE_HWID}")
                 await websocket.send(json.dumps({
                     "type": "AGENT_ONLINE",
@@ -282,12 +296,12 @@ async def listen_to_server(locks, usage_changed):
                     if not isinstance(msg_type, str):
                         continue
 
-                    if msg_type == "LOCK_MACHINE":
-                        print("🔒 [AGENT] Nhận lệnh khóa máy từ Phụ huynh! Đang khóa...")
-                        locks.set_manual(True)
-                    elif msg_type == "UNLOCK_MACHINE":
-                        print("🔓 [AGENT] Nhận lệnh gỡ khóa thủ công từ Phụ huynh.")
-                        locks.set_manual(False)
+                    if msg_type in {"MACHINE_LOCK_STATE", "LOCK_MACHINE", "UNLOCK_MACHINE"}:
+                        locked = data.get("locked") if msg_type == "MACHINE_LOCK_STATE" else msg_type == "LOCK_MACHINE"
+                        revision = data.get("manual_lock_revision", manual_lock_revision + 1)
+                        if isinstance(locked, bool) and isinstance(revision, int) and revision > manual_lock_revision:
+                            manual_lock_revision = revision
+                            apply_manual_lock(locks, locked)
                     elif msg_type == "CURFEW_UPDATED":
                         usage_changed.set()
                     elif msg_type == "REQUEST_DECIDED":
@@ -301,10 +315,10 @@ async def listen_to_server(locks, usage_changed):
                         "ONBOARDING_UPDATED", "DAILY_RESET_TRIGGERED", "DAILY_RESET", "USAGE_RESET",
                     }:
                         print(f"🔄 [AGENT] Nhận tín hiệu cập nhật từ máy chủ ({msg_type})")
-                        if msg_type in {"USAGE_RESET", "FULL_RESET"}:
-                            pending_usage.clear()
                         usage_changed.set()
-                        sync_allowed_rules()
+                        sync_allowed_rules(reset_usage=msg_type in {
+                            "USAGE_RESET", "FULL_RESET", "DAILY_RESET_TRIGGERED", "DAILY_RESET",
+                        })
         except Exception as e:
             print(f"⚠️ Mất kết nối tới Server. Thử lại sau 5 giây... ({e})")
             await asyncio.sleep(5)
@@ -334,6 +348,10 @@ async def main():
             print("Hãy tạo mã ghép nối trong hồ sơ trẻ và dùng --pair-code để đăng ký máy.")
             return
 
+        locks = MachineLockState(
+            lambda notice: show_kiosk_lock(notice, BACKEND_HTTP), hide_kiosk_lock, lock_system,
+        )
+        locks.set_manual(DEVICE_CONFIG.get("manual_locked") is True)
         start_tray_companion(BACKEND_HTTP)
         p_cfg = fetch_parent_config(DEVICE_HWID, BACKEND_HTTP)
         if p_cfg:
@@ -341,9 +359,6 @@ async def main():
 
         if not sync_allowed_rules():
             block_websites(BLOCKED_DOMAINS)
-        locks = MachineLockState(
-            lambda notice: show_kiosk_lock(notice, BACKEND_HTTP), hide_kiosk_lock, lock_system,
-        )
         usage_changed = asyncio.Event()
         await asyncio.gather(
             monitor_apps_task(),

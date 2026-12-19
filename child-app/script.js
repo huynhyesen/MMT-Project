@@ -205,7 +205,9 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
                     ws.onclose = null;
                     ws.close();
                 }
-                ws = new WebSocket(`${WS_BASE}/ws/agent/child_pc_01`);
+                const socket = new WebSocket(`${WS_BASE}/ws/agent/child_pc_01`);
+                ws = socket;
+                let manualLockRevision = -1;
 
                 ws.onopen = () => {
                     wsBadge.className = "inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800";
@@ -215,7 +217,13 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
 
                 ws.onmessage = (event) => {
                     try {
+                        if (ws !== socket) return;
                         const data = JSON.parse(event.data);
+                        const revision = data.manual_lock_revision;
+                        if (Number.isInteger(revision)) {
+                            if (revision <= manualLockRevision) return;
+                            manualLockRevision = revision;
+                        }
                         handleWebSocketMessage(data);
                     } catch (e) {}
                 };
@@ -237,7 +245,9 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
 
         function handleWebSocketMessage(data) {
             const type = data.type || "";
-            if (type === "LOCK_MACHINE") {
+            if (type === "MACHINE_LOCK_STATE") {
+                document.getElementById("emergency-lock-overlay").classList.toggle("hidden", !data.locked);
+            } else if (type === "LOCK_MACHINE") {
                 playNotificationSound('alert');
                 showDesktopNotification("🔒 Thông báo từ Cha Mẹ", "Máy tính đã được tạm khóa!");
                 document.getElementById("emergency-lock-overlay").classList.remove("hidden");
@@ -590,6 +600,13 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
             } else {
                 finishWebTracking(attempt, Object.hasOwn(webTrackingMessages, result.status) ? result.status : "unavailable");
             }
+        });
+
+        window.addEventListener("web-tracking-usage-synced", event => {
+            if (!currentChild || document.hidden) return;
+            // Acknowledge only when the signed-in dashboard can refresh its data.
+            event.preventDefault();
+            fetchUsageStats();
         });
 
         async function connectWebTracking() {

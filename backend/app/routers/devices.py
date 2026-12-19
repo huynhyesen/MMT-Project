@@ -398,6 +398,7 @@ async def delete_device(
     db.query(models.TimeLimit).filter(models.TimeLimit.device_id == device.id).delete()
     db.query(models.AppWebRule).filter(models.AppWebRule.device_id == device.id).delete()
     db.query(models.DeviceRuleLimit).filter(models.DeviceRuleLimit.device_id == device.id).delete()
+    db.query(models.DeviceManualLock).filter_by(device_id=device.id).delete()
 
     db.delete(device)
     db.commit()

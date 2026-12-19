@@ -36,7 +36,7 @@ from .services.curfew import (
 )
 from .services.realtime import manager
 from agent.ai_filter.text_analyzer import AITextAnalyzer
-from agent.blocker import matches_app_rule, process_key
+from agent.blocker import DEFAULT_BLOCKED_APPS, matches_app_rule, process_key
 from agent.web_policy import additional_adult_hosts, is_adult_host, normalize_host
 
 
@@ -66,6 +66,20 @@ try:
     start_discovery_responder(http_port=8008)
 except Exception:
     pass
+
+def usage_reset_at_ms(db: Session):
+    reset = db.get(models.UsageReset, 1)
+    return reset.cutoff_ms if reset else 0
+
+
+def mark_usage_reset(db: Session):
+    cutoff_ms = time.time_ns() // 1_000_000
+    marker = sqlite_insert(models.UsageReset).values(id=1, cutoff_ms=cutoff_ms)
+    db.execute(marker.on_conflict_do_update(
+        index_elements=[models.UsageReset.id],
+        set_={"cutoff_ms": func.max(models.UsageReset.cutoff_ms + 1, cutoff_ms)},
+    ))
+
 
 def clear_usage(db: Session, cutoff=None):
     logs = db.query(models.MinimalTelemetryLog)
@@ -108,6 +122,8 @@ def perform_daily_reset(db: Session, today_str: Optional[str] = None, *, automat
     if automatic and claimed.rowcount != 1:
         db.rollback()
         return False
+    if not automatic:
+        mark_usage_reset(db)
     clear_usage(db, cutoff if automatic else None)
     if automatic:
         db.query(models.DailyApproval).filter(models.DailyApproval.day < today_str).delete()
@@ -330,6 +346,7 @@ async def websocket_endpoint(websocket: WebSocket, device_id: str):
     if not security.same_origin(websocket):
         await websocket.close(code=1008)
         return
+    device = None
     if device_id == "parent_dashboard" and security.parent_session(websocket):
         channel = "parent_dashboard"
     elif device_id == "child_pc_01" and (device := security.resolve_device(websocket, child_only=True)):
@@ -339,6 +356,8 @@ async def websocket_endpoint(websocket: WebSocket, device_id: str):
         return
     await manager.connect(channel, websocket)
     try:
+        if device:
+            await relay.send_manual_lock_state(websocket, device.id)
         while True:
             await websocket.receive_text()
     except WebSocketDisconnect:
@@ -567,6 +586,10 @@ def base_rules(db, device, rule_type):
     return rules
 
 
+def is_default_blocked_app(name):
+    return any(matches_app_rule(name, target) for target in DEFAULT_BLOCKED_APPS)
+
+
 def effective_rules(db, device, rule_type, *, day=None):
     rules = base_rules(db, device, rule_type)
     if device:
@@ -574,15 +597,15 @@ def effective_rules(db, device, rule_type, *, day=None):
         for limit in limits:
             key = limit.target_value
             rule = rules.get(key)
-            # A website without a rule is already allowed. An APP limit requires a base rule.
-            if rule is not None or rule_type == "WEBSITE":
-                rules[key] = models.AppWebRule(
-                    id=rule.id if rule else f"limit:{device.id}:{rule_type}:{key}",
-                    device_id=device.id, rule_type=rule_type,
-                    target_value=rule.target_value if rule else key,
-                    action=rule.action if rule else "ALLOW", time_limit_minutes=limit.minutes,
-                    used_minutes=0,
-                )
+            if rule is None and rule_type == "APP" and is_default_blocked_app(key):
+                continue
+            rules[key] = models.AppWebRule(
+                id=rule.id if rule else f"limit:{device.id}:{rule_type}:{key}",
+                device_id=device.id, rule_type=rule_type,
+                target_value=rule.target_value if rule else key,
+                action=rule.action if rule else "ALLOW", time_limit_minutes=limit.minutes,
+                used_minutes=0,
+            )
         grants = db.query(models.DailyApproval).filter_by(
             device_id=device.id, day=day or approval_day(db), rule_type=rule_type,
         )
@@ -653,6 +676,7 @@ def browser_web_policy(db, device):
         "usage_day": day.isoformat(),
         "usage_day_start_ms": int(starts_at.timestamp() * 1000),
         "usage_day_end_ms": int(ends_at.timestamp() * 1000),
+        "usage_reset_at_ms": usage_reset_at_ms(db),
         "curfew_end_ms": curfew_end_ms(curfew),
         "targets": [], "blocked": [], "ask": [], "expired": [],
         "remaining": {}, "expired_usage": {}, "track_unrestricted": True, "adult": sorted(additional_adult_hosts()),
@@ -728,7 +752,10 @@ def record_web_usage(data: schemas.WebUsageCreate, request: Request, db: Session
     timezone_name = household_timezone(db)
     now = curfew_clock(timezone_name)
     day = now.date()
-    stale = data.usage_day is not None and data.usage_day != day
+    reset_at_ms = usage_reset_at_ms(db)
+    stale = (data.usage_day is not None and data.usage_day != day) or (
+        data.usage_reset_at_ms is not None and data.usage_reset_at_ms != reset_at_ms
+    )
     if replay is not None and not stale:
         return {**replay, "replayed": True}
     host = normalize_host(data.host)
@@ -753,6 +780,7 @@ def record_web_usage(data: schemas.WebUsageCreate, request: Request, db: Session
     result = {
         "status": "success",
         "usage_day": day.isoformat(),
+        "usage_reset_at_ms": reset_at_ms,
         "recorded_seconds": counted_seconds,
         "used_seconds": used_seconds + counted_seconds,
         "daily_used_seconds": daily_used_seconds + counted_seconds,
@@ -837,12 +865,22 @@ def receive_telemetry(data: schemas.TelemetryCreate, request: Request, db: Sessi
     if replay is not None:
         return replay
     now = datetime.now(timezone.utc).replace(tzinfo=None)
+    age_ms = data.age_ms if data.age_ms is not None else data.age_seconds * 1000
+    observed_at = now - timedelta(milliseconds=age_ms if data.event_id else 0)
+    duration = data.duration_seconds
+    reset_at_ms = usage_reset_at_ms(db)
+    if data.event_id and reset_at_ms:
+        cutoff = datetime.fromtimestamp(reset_at_ms / 1000, timezone.utc).replace(tzinfo=None)
+        seconds_since_reset = (observed_at - cutoff).total_seconds()
+        duration = min(duration, max(0, int(seconds_since_reset)))
+        if not duration:
+            return commit_usage(db, receipt, {"status": "ignored", "stale": True})
     db_log = models.MinimalTelemetryLog(
-        timestamp=now - timedelta(seconds=data.age_seconds if data.event_id else 0),
+        timestamp=observed_at,
         device_id=device.id if device else None,
         app_name=clean_target,
         domain=data.domain,
-        duration_seconds=data.duration_seconds
+        duration_seconds=duration
     )
     db.add(db_log)
     db.flush()
@@ -1264,9 +1302,9 @@ async def update_child_rule_limit(
 
     rules = base_rules(db, device, data.rule_type)
     existing = web_rule_for_host(target, rules) if is_web else app_rule_for_name(target, rules)
-    if not is_web and not existing:
-        raise HTTPException(409, "Hãy tạo quy tắc ứng dụng trước khi đặt hạn mức riêng.")
-    key = target if is_web else process_key(existing.target_value)
+    if not is_web and existing is None and is_default_blocked_app(target):
+        raise HTTPException(409, "Hãy tạo quy tắc cho ứng dụng bị chặn mặc định trước khi đặt hạn mức riêng.")
+    key = target if is_web else process_key(existing.target_value if existing else target)
     upsert = sqlite_insert(models.DeviceRuleLimit).values(
         device_id=device.id, rule_type=data.rule_type, target_value=key, minutes=data.time_limit_minutes,
     )
@@ -1346,6 +1384,7 @@ async def reset_daily(db: Session = Depends(database.get_db)):
 @app.post("/reset/usage")
 async def reset_usage_time(db: Session = Depends(database.get_db)):
     """Reset toàn bộ thời gian sử dụng hôm nay về 0 (Thủ công từ Phụ huynh)."""
+    mark_usage_reset(db)
     clear_usage(db)
     db.commit()
     await manager.broadcast_json({
@@ -1384,6 +1423,7 @@ async def reset_requests(db: Session = Depends(database.get_db)):
 @app.post("/reset/all")
 async def reset_all_system(db: Session = Depends(database.get_db)):
     """Khôi phục cài đặt gốc toàn diện cho hệ thống."""
+    mark_usage_reset(db)
     db.query(models.MinimalTelemetryLog).delete()
     db.query(models.AppWebRule).delete()
     db.query(models.DeviceRuleLimit).delete()
@@ -1456,6 +1496,7 @@ def get_usage_stats(request: Request, child_id: Optional[int] = None, db: Sessio
         info = classify_item(name, is_web=is_web)
         cat = info["category"]
         tag = info["tag"]
+        can_set_limit = tag != "ADULT"
         if tag == "ADULT":
             limit_m = 0
         elif is_web:
@@ -1463,6 +1504,7 @@ def get_usage_stats(request: Request, child_id: Optional[int] = None, db: Sessio
             limit_m = (rule.time_limit_minutes or 0) if rule else 0
         else:
             app_rule = app_rule_for_name(name, app_rules)
+            can_set_limit = app_rule is not None or not is_default_blocked_app(name)
             limit_m = (app_rule.time_limit_minutes or 0) if app_rule and app_rule.action == "ALLOW" else 0
             if limit_m:
                 minutes = app_rule_usage(app_rule.target_value, app_usage) // 60
@@ -1488,7 +1530,8 @@ def get_usage_stats(request: Request, child_id: Optional[int] = None, db: Sessio
             time_limit_minutes=limit_m,
             remaining_minutes=rem_m,
             remaining_formatted=rem_str,
-            is_expired=is_exp
+            is_expired=is_exp,
+            can_set_limit=can_set_limit,
         ))
 
     active_child = selected_child
@@ -1609,6 +1652,7 @@ async def renew_child_pairing(child_id: int, db: Session = Depends(database.get_
         if device is None:
             device = devices.register_child_device(db, profile, f"Máy của {profile.name}"[:100])
         else:
+            db.query(models.DeviceManualLock).filter_by(device_id=device.id).delete()
             device.device_hwid = device.pairing_token = None
             device.is_paired = False
             device.status = "PENDING_PAIR"
@@ -1633,7 +1677,7 @@ async def delete_child(child_id: int, db: Session = Depends(database.get_db)):
     if device:
         for model in (
             models.TimeLimit, models.AppWebRule, models.DeviceRuleLimit, models.MinimalTelemetryLog,
-            models.ChildRequest, models.DailyApproval, models.UsageReceipt,
+            models.ChildRequest, models.DailyApproval, models.UsageReceipt, models.DeviceManualLock,
         ):
             db.query(model).filter_by(device_id=device.id).delete()
         db.delete(device)

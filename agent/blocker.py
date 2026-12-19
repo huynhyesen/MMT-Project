@@ -49,6 +49,7 @@ APP_ALIASES = {
     "word": {"winword"},
     "powerpoint": {"powerpnt"},
 }
+DEFAULT_BLOCKED_APPS = {"discord", "youtube", "facebook", "tiktok", "roblox"}
 
 
 def process_key(name):

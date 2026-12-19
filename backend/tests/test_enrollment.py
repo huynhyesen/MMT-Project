@@ -77,6 +77,7 @@ def test_one_device_per_child_and_scoped_access(parent_credentials):
             with child_browser.websocket_connect("/ws/agent/parent_dashboard"):
                 pytest.fail("A child must not enter the parent channel")
         with first_agent.websocket_connect("/ws/relay/test-an") as socket:
+            assert socket.receive_json()["type"] == "MACHINE_LOCK_STATE"
             socket.send_json({"type": "PING"})
             assert socket.receive_json()["type"] == "PONG"
             replaced = parent.post(f"/children/{first['id']}/pairing")
@@ -244,6 +245,7 @@ def test_curfew_defaults_to_vietnam_and_honors_saved_timezone(parent_credentials
             schedule = {"bedtime": "00:55", "wakeup_time": "06:00"}
             assert parent.post("/curfew/", json=schedule).json()["timezone"] == "Asia/Tokyo"
             with agent.websocket_connect("/ws/relay/test-curfew") as socket:
+                assert socket.receive_json()["type"] == "MACHINE_LOCK_STATE"
                 result = parent.post("/curfew/", json={**schedule, "timezone": "Asia/Ho_Chi_Minh"})
                 assert result.status_code == 200, result.text
                 assert socket.receive_json() == {"type": "CURFEW_UPDATED", **result.json()}
@@ -744,6 +746,43 @@ def test_child_report_limits_are_scoped_and_do_not_change_rule_actions(parent_cr
             assert parent.delete(f"/children/{profile['id']}").status_code == 200
 
 
+def test_child_report_can_limit_an_app_without_an_existing_rule(parent_credentials):
+    from agent.blocker import DEFAULT_BLOCKED_APPS, app_restriction
+
+    with (
+        TestClient(main.app, headers=basic(parent_credentials)) as parent,
+        TestClient(main.app) as first_agent,
+        TestClient(main.app) as second_agent,
+    ):
+        first, _ = enroll(parent, first_agent, "App limit A", "new-app-limit-a")
+        second, _ = enroll(parent, second_agent, "App limit B", "new-app-limit-b")
+        url = f"/children/{first['id']}/rule-limit/"
+        for target in ("scoped-notepad.exe", "RobloxPlayerBeta.exe"):
+            assert first_agent.post("/telemetry/", json={"app_name": target, "duration_seconds": 60}).status_code == 201
+        report = parent.get(f"/usage-stats/?child_id={first['id']}").json()
+        items = {item["app_name"]: item for item in report["items"]}
+        assert items["scoped-notepad.exe"]["can_set_limit"]
+        assert not items["robloxplayerbeta.exe"]["can_set_limit"]
+        assert not any(rule["target_value"] == "scoped-notepad" for rule in first_agent.get("/rules/").json())
+
+        patch = {"rule_type": "APP", "target_value": "scoped-notepad.exe", "time_limit_minutes": 1}
+        response = parent.patch(url, json=patch)
+        assert response.status_code == 200, response.text
+        assert response.json()["time_limit_minutes"] == 1
+        assert response.json()["is_expired"] is True
+        rules = [rule for rule in first_agent.get("/rules/").json() if rule["rule_type"] == "APP"]
+        [limit] = [rule for rule in rules if rule["target_value"] == "scoped-notepad"]
+        assert limit["action"] == "ALLOW"
+        assert app_restriction(
+            "scoped-notepad.exe", {"scoped-notepad"}, set(), DEFAULT_BLOCKED_APPS,
+            {"scoped-notepad": (limit["used_seconds"], limit["time_limit_minutes"] * 60)},
+        )[0] == "APP_LIMIT_REACHED"
+        assert not any(rule["target_value"] == "scoped-notepad" for rule in second_agent.get("/rules/").json())
+        assert parent.patch(url, json={**patch, "target_value": "RobloxPlayerBeta.exe"}).status_code == 409
+        for profile in (first, second):
+            assert parent.delete(f"/children/{profile['id']}").status_code == 200
+
+
 def test_ordinary_permissions_do_not_shorten_existing_limits(parent_credentials):
     with (
         TestClient(main.app, headers=basic(parent_credentials)) as parent,
@@ -809,6 +848,72 @@ def test_website_names_starting_with_system_process_prefixes_still_count(parent_
         assert report["items"][0]["app_name"] == "systemdesign.example"
         assert report["items"][0]["rule_type"] == "WEBSITE"
         assert parent.delete(f"/children/{profile['id']}").status_code == 200
+
+
+@pytest.mark.parametrize("reset_endpoint", ["/reset/usage", "/reset/daily", "/reset/all"])
+def test_usage_before_manual_reset_is_discarded(parent_credentials, monkeypatch, tmp_path, reset_endpoint):
+    from datetime import datetime, timedelta, timezone
+    from uuid import uuid4
+
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'usage-reset.db'}")
+    models.Base.metadata.create_all(engine)
+    monkeypatch.setattr(database, "SessionLocal", sessionmaker(bind=engine))
+    try:
+        with (
+            TestClient(main.app, headers=basic(parent_credentials)) as parent,
+            TestClient(main.app) as agent,
+            TestClient(main.app) as child,
+        ):
+            profile, credential = enroll(parent, agent, "Usage reset", "usage-reset")
+            device_id, token = credential.split(".")
+            assert child.post("/children/login", headers={
+                "Authorization": f"Bearer {device_id}.{security.dashboard_key(token)}",
+            }, json={"child_id": profile["id"], "pin": "2580"}).status_code == 200
+            session = child.get("/web-tracking/session").json()
+            headers = {"Authorization": f"Bearer {session['token']}"}
+            assert session["usage_reset_at_ms"] == 0
+
+            app = {"app_name": "notepad.exe", "duration_seconds": 10, "event_id": str(uuid4())}
+            assert agent.post("/telemetry/", json=app).status_code == 201
+            web = {"host": "lesson.example", "duration_seconds": 4, "event_id": str(uuid4()),
+                   "usage_day": session["usage_day"], "usage_reset_at_ms": session["usage_reset_at_ms"]}
+            assert child.post("/web-tracking/usage", headers=headers, json=web).json()["recorded_seconds"] == 4
+
+            reset_at = datetime.now(timezone.utc)
+            instant = reset_at + timedelta(seconds=2.8)
+
+            class SampleClock(datetime):
+                @classmethod
+                def now(cls, tz):
+                    return instant.astimezone(tz)
+
+            monkeypatch.setattr(main, "datetime", SampleClock)
+            monkeypatch.setattr(main.time, "time_ns", lambda: int(reset_at.timestamp() * 1000) * 1_000_000)
+            assert parent.post(reset_endpoint).status_code == 200
+            assert agent.get("/usage-stats/").json()["total_seconds"] == 0
+
+            late_app = {**app, "event_id": str(uuid4()), "age_seconds": 30}
+            for _ in range(2):
+                assert agent.post("/telemetry/", json=late_app).json() == {"status": "ignored", "stale": True}
+            assert agent.post("/telemetry/", json=app).status_code == 201
+            for old_id in (web["event_id"], str(uuid4())):
+                stale = child.post("/web-tracking/usage", headers=headers, json={**web, "event_id": old_id}).json()
+                assert stale["stale"] and stale["recorded_seconds"] == 0
+            assert agent.get("/usage-stats/").json()["total_seconds"] == 0
+
+            after_reset = {**app, "event_id": str(uuid4()), "age_seconds": 0, "age_ms": 900}
+            assert agent.post("/telemetry/", json=after_reset).status_code == 201
+            assert agent.get("/usage-stats/").json()["total_seconds"] == 1
+            policy = child.get("/web-tracking/policy", headers=headers).json()
+            assert policy["usage_reset_at_ms"] == int(reset_at.timestamp() * 1000)
+            current_web = {**web, "event_id": str(uuid4()), "usage_reset_at_ms": policy["usage_reset_at_ms"]}
+            assert child.post("/web-tracking/usage", headers=headers, json=current_web).json()["recorded_seconds"] == 4
+            assert agent.get("/usage-stats/").json()["total_seconds"] == 5
+    finally:
+        engine.dispose()
 
 
 def test_web_usage_from_previous_household_day_never_reduces_new_budget(parent_credentials, monkeypatch):

@@ -5,7 +5,9 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field, field_validator
+from sqlalchemy.dialects.sqlite import insert
 
+from .. import database, models
 from ..services.realtime import manager
 from ..security import resolve_device, same_origin
 
@@ -57,6 +59,7 @@ async def cloud_relay_endpoint(
 
     await manager.connect(device_hwid, websocket, role="agent")
     try:
+        await send_manual_lock_state(websocket, device.id)
         await manager.send_to_device("parent_dashboard", {
             "type": "DEVICE_CONNECTED_WAN",
             "device_hwid": device_hwid,
@@ -85,9 +88,35 @@ async def cloud_relay_endpoint(
         })
 
 
+async def send_manual_lock_state(websocket: WebSocket, device_id: str):
+    with database.SessionLocal() as db:
+        state = db.get(models.DeviceManualLock, device_id)
+        message = {
+            "type": "MACHINE_LOCK_STATE",
+            "locked": state.locked if state else False,
+            "manual_lock_revision": state.revision if state else 0,
+        }
+    await websocket.send_json(message)
+
+
 async def send_machine_command(hwid: str, message: dict) -> bool:
-    if not await manager.send_to_device(hwid, message, role="agent"):
+    if not manager.get_connections(hwid, role="agent"):
         return False
+    with database.SessionLocal() as db:
+        device = db.query(models.Device).filter_by(device_hwid=hwid, is_paired=True).first()
+        if not device:
+            return False
+        locked = message["type"] == "LOCK_MACHINE"
+        statement = insert(models.DeviceManualLock).values(device_id=device.id, locked=locked, revision=1)
+        db.execute(statement.on_conflict_do_update(
+            index_elements=[models.DeviceManualLock.device_id],
+            set_={"locked": locked, "revision": models.DeviceManualLock.revision + 1},
+        ))
+        state = db.get(models.DeviceManualLock, device.id)
+        message = {**message, "manual_lock_revision": state.revision}
+        db.commit()
+    # Reconnecting clients receive the committed state if a socket closes before delivery.
+    await manager.send_to_device(hwid, message, role="agent")
     await manager.send_to_device(hwid, message, role="dashboard")
     return True
 

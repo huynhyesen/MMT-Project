@@ -17,15 +17,13 @@ class UsageQueue:
             if not self.samples:
                 return
             observed, event_id, app, seconds = self.samples[0]
-            age = int(self.clock() - observed)
-            if age <= 604800 and not send({
-                "event_id": event_id, "age_seconds": age, "app_name": app, "duration_seconds": seconds,
+            age_ms = int((self.clock() - observed) * 1000)
+            if age_ms <= 604_800_000 and not send({
+                "event_id": event_id, "age_seconds": age_ms // 1000, "age_ms": age_ms,
+                "app_name": app, "duration_seconds": seconds,
             }):
                 return
             self.samples.popleft()
-
-    def clear(self):
-        self.samples.clear()
 
     def __bool__(self):
         return bool(self.samples)

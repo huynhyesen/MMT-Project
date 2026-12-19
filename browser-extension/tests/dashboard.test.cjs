@@ -28,13 +28,15 @@ function dashboard(name, fetch) {
                     add: value => classes.add(value),
                     remove: value => classes.delete(value),
                     contains: value => classes.has(value),
+                    toggle: (value, force) => force ? classes.add(value) : classes.delete(value),
                 },
+                style: {},
             });
         }
         return elements.get(id);
     }
     const context = vm.createContext({
-        window, fetch, AbortSignal, Headers, URLSearchParams, CustomEvent: DashboardEvent,
+        window, fetch, AbortSignal, Headers, URLSearchParams, Event, CustomEvent: DashboardEvent,
         location: { origin, hash: "" },
         document: { getElementById, querySelectorAll: () => [], documentElement: { dataset: { dashboard: name } } },
         localStorage: { getItem: () => null },
@@ -47,6 +49,7 @@ function dashboard(name, fetch) {
         },
     });
     const run = code => vm.runInContext(code, context);
+    run(readFileSync(path.join(repo, "backend", "app", "assets", "dashboard.js"), "utf8"));
     run(readFileSync(path.join(repo, `${name}-app`, "script.js"), "utf8"));
     return { context, run, getElementById, sockets };
 }
@@ -82,11 +85,29 @@ test("an expired child session hides prior details, closes its socket and prompt
     assert.deepEqual(Array.from(child.run("testingPrompts")), [true]);
 });
 
+test("the child dashboard applies the latest manual lock state after reconnecting", () => {
+    const child = dashboard("child");
+    const overlay = child.getElementById("emergency-lock-overlay");
+    const snapshot = (socket, locked, revision) => socket.onmessage({ data: JSON.stringify({
+        type: "MACHINE_LOCK_STATE", locked, manual_lock_revision: revision,
+    }) });
+    child.run("currentChild = { id: 1 }; initWebSocket()");
+    snapshot(child.sockets[0], true, 2);
+    snapshot(child.sockets[0], false, 1);
+    assert(!overlay.classList.contains("hidden"));
+
+    child.run("initWebSocket()");
+    snapshot(child.sockets[1], false, 3);
+    snapshot(child.sockets[0], true, 4);
+    assert(overlay.classList.contains("hidden"));
+});
+
 test("the child dashboard waits for a slow extension response without claiming it is missing", async () => {
     const child = dashboard("child", async () => ({ ok: true, json: async () => ({ token: "test-session" }) }));
     let finishConnect;
     child.context.chrome = {
         runtime: {
+            onMessage: { addListener() {} },
             sendMessage(message) {
                 assert.equal(message.type, "connect");
                 assert.equal(message.token, "test-session");
@@ -103,4 +124,33 @@ test("the child dashboard waits for a slow extension response without claiming i
     finishConnect({ status: "connected" });
     await new Promise(setImmediate);
     assert.match(status.textContent, /đang lọc web và đếm giờ/);
+});
+
+test("the dashboard replaces a stale countdown once browser usage has been saved", async () => {
+    let remaining = 1200;
+    const child = dashboard("child", async url => {
+        assert.equal(url, origin + "/usage-stats/");
+        return { ok: true, json: async () => ({ daily_limit_minutes: 20, remaining_seconds: remaining }) };
+    });
+    let onMessage;
+    child.context.chrome = { runtime: { onMessage: { addListener: listener => { onMessage = listener; } } } };
+    child.run(readFileSync(path.join(repo, "browser-extension", "connect.js"), "utf8"));
+    const notifyUsage = expected => onMessage({ type: "web-usage-synced" }, {}, acknowledged => {
+        assert.equal(acknowledged, expected);
+    });
+    notifyUsage(false);
+    child.run("currentChild = { id: 1 }");
+    await child.run("fetchUsageStats()");
+    const clock = child.getElementById("countdown-display");
+    assert.equal(clock.textContent, "00:20:00");
+
+    remaining = 1196;
+    child.context.document.hidden = true;
+    notifyUsage(false);
+    await new Promise(setImmediate);
+    assert.equal(clock.textContent, "00:20:00");
+    child.context.document.hidden = false;
+    notifyUsage(true);
+    await new Promise(setImmediate);
+    assert.equal(clock.textContent, "00:19:56");
 });

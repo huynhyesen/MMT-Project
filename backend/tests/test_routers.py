@@ -95,7 +95,8 @@ def mock_relay_manager(monkeypatch):
         # Giả lập quá trình chấp nhận WebSocket connection
         await websocket.accept()
 
-    monkeypatch.setattr(relay, "resolve_device", lambda *args, **kwargs: SimpleNamespace(device_hwid="device-001"))
+    device = SimpleNamespace(id="relay-fixture", device_hwid="device-001")
+    monkeypatch.setattr(relay, "resolve_device", lambda *args, **kwargs: device)
     connect = AsyncMock(side_effect=mock_connect)
     broadcast_json = AsyncMock()
     broadcast_text = AsyncMock()
@@ -318,6 +319,7 @@ def test_send_relay_command_default_action(
 
 def test_relay_websocket_connect_and_disconnect(client, mock_relay_manager):
     with client.websocket_connect("/ws/relay/device-001") as socket:
+        assert socket.receive_json()["type"] == "MACHINE_LOCK_STATE"
         socket.send_json({"type": "PING"})
         assert socket.receive_json()["type"] == "PONG"
         mock_relay_manager["connect"].assert_awaited_once()
@@ -332,6 +334,7 @@ def test_relay_websocket_connect_and_disconnect(client, mock_relay_manager):
 
 def test_relay_websocket_events_are_scoped(client, mock_relay_manager):
     with client.websocket_connect("/ws/relay/device-001") as socket:
+        assert socket.receive_json()["type"] == "MACHINE_LOCK_STATE"
         socket.send_json({"type": "TELEMETRY", "data": {"app_name": "test-app"}})
         socket.send_text("raw-message")
         socket.send_json({"type": "PING"})
@@ -446,12 +449,14 @@ def test_reset_usage_endpoint(client, mock_db, monkeypatch):
     monkeypatch.setattr(main.manager, "broadcast_json", broadcast)
     query = MagicMock(wraps=mock_db.query)
     monkeypatch.setattr(mock_db, "query", query)
+    mock_db.execute = MagicMock()
 
     res = client.post("/reset/usage")
 
     assert res.status_code == 200
     assert res.json()["status"] == "success"
     assert rule.used_minutes == 0
+    mock_db.execute.assert_called_once()
     assert models.ChildRequest not in [call.args[0] for call in query.call_args_list]
     mock_db.commit.assert_called_once()
     broadcast.assert_awaited_once()

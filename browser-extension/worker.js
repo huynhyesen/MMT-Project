@@ -212,10 +212,9 @@ async function activePage({ windowId, idleState } = {}) {
             : { active: true, windowId }),
     ]);
     if (activity === "locked" || !window.focused || tab?.windowId !== window.id) return null;
-    const host = hostname(tab.url);
-    if (!host) return null;
+    if (!/^https?:\/\//i.test(tab.url ?? "")) return null;
     return {
-        id: tab.id, host, url: tab.url,
+        id: tab.id, host: hostname(tab.url), url: tab.url,
         used: activity !== "idle" || (tab.audible && !tab.mutedInfo?.muted)
     };
 }
@@ -248,7 +247,7 @@ function accessKind(host, policy) {
 }
 
 async function enforceActivePage(page, tracking) {
-    if (!page || new URL(page.url).origin === tracking.origin) return;
+    if (!page?.host || new URL(page.url).origin === tracking.origin) return;
     const kind = accessKind(page.host, tracking.policy);
     if (!kind) return;
     const tab = await chrome.tabs.get(page.id).catch(() => null);
@@ -266,9 +265,11 @@ async function refreshPolicy(tracking) {
         if (!response.ok) return "unavailable";
         const policy = await response.json();
         if (!Array.isArray(policy.targets)) return "unavailable";
-        if (tracking.policy?.usage_day !== policy.usage_day) {
+        if (tracking.policy?.usage_day !== policy.usage_day
+            || (tracking.policy?.usage_reset_at_ms ?? 0) !== (policy.usage_reset_at_ms ?? 0)) {
             tracking.pending = {};
             tracking.inflight = {};
+            delete tracking.dashboardUsageChanged;
         }
         tracking.policy = policy;
         await installTrackingPolicy(tracking);
@@ -288,13 +289,16 @@ async function refreshActivePolicy(tracking) {
 async function sendPendingUsage(tracking) {
     tracking.inflight ??= {};
     const usageDay = tracking.policy.usage_day;
+    const resetAt = tracking.policy.usage_reset_at_ms ?? 0;
     for (const [host, ms] of Object.entries(tracking.pending)) {
-        if (tracking.policy.usage_day !== usageDay) break;
+        if (tracking.policy.usage_day !== usageDay || (tracking.policy.usage_reset_at_ms ?? 0) !== resetAt) break;
         const seconds = Math.min(120, Math.floor(ms / 1000));
         if (!seconds) continue;
         const batch = tracking.inflight[host] ??= {
-            event_id: crypto.randomUUID(), duration_seconds: seconds, usage_day: usageDay,
+            event_id: crypto.randomUUID(), duration_seconds: seconds,
+            usage_day: usageDay, usage_reset_at_ms: resetAt,
         };
+        batch.usage_reset_at_ms ??= resetAt;
         try {
             await chrome.storage.session.set({ tracking });
             const response = await backendRequest(tracking, "/web-tracking/usage", {
@@ -307,6 +311,7 @@ async function sendPendingUsage(tracking) {
             }
             if (response.ok) {
                 const result = await response.json();
+                if (!result.stale && result.recorded_seconds > 0) tracking.dashboardUsageChanged = true;
                 delete tracking.inflight[host];
                 tracking.pending[host] = ms - batch.duration_seconds * 1000;
                 if (tracking.pending[host] === 0) delete tracking.pending[host];
@@ -362,7 +367,7 @@ async function track(observation, { flush = false, refresh = false } = {}) {
         if (!await refreshActivePolicy(tracking)) return;
     }
     const policy = tracking.policy;
-    const from = Math.max(since, policy.usage_day_start_ms ?? -Infinity);
+    const from = Math.max(since, policy.usage_day_start_ms ?? -Infinity, policy.usage_reset_at_ms ?? -Infinity);
     const to = Math.min(now, policy.usage_day_end_ms ?? Infinity);
     if (tracking.active && to > from) {
         tracking.pending[tracking.active] = (tracking.pending[tracking.active] || 0) + to - from;
@@ -373,11 +378,22 @@ async function track(observation, { flush = false, refresh = false } = {}) {
     ) || pendingTotal >= (policy.daily_remaining ?? Infinity) * 1000;
     if ((flush || pendingTotal >= 30_000 || nowAtLimit) && !await sendPendingUsage(tracking)) return;
     const host = page?.host || "";
-    const eligible = page?.used && new URL(page.url).origin !== tracking.origin && !accessKind(host, tracking.policy);
+    const address = page && new URL(page.url);
+    const eligible = host && page.used && address.origin !== tracking.origin && !accessKind(host, tracking.policy);
     tracking.active = eligible && (tracking.policy.track_unrestricted || tracking.policy.targets?.includes(host)) ? host : "";
     tracking.observedHost = host;
     await chrome.storage.session.set({ tracking });
     await enforceActivePage(page, tracking);
+    // Keep acknowledgments from earlier tab events until the dashboard can read the updated total.
+    if (tracking.dashboardUsageChanged && address?.origin === tracking.origin && isChildDashboard(address)
+        && !Object.values(tracking.pending).some(ms => ms >= 1000)) {
+        const delivered = await chrome.tabs.sendMessage(page.id, { type: "web-usage-synced" }, { frameId: 0 })
+            .catch(() => false);
+        if (delivered === true) {
+            delete tracking.dashboardUsageChanged;
+            await chrome.storage.session.set({ tracking });
+        }
+    }
 }
 
 async function reportBlockedAdultHost(tracking, host) {
@@ -392,9 +408,13 @@ async function reportBlockedAdultHost(tracking, host) {
     }
 }
 
+function isChildDashboard(address) {
+    return ["/child/", "/child/index.html"].includes(address.pathname);
+}
+
 async function connect(message, sender, observation) {
     const page = new URL(sender.url);
-    if (sender.frameId !== 0 || !["/child/", "/child/index.html"].includes(page.pathname)) return "unavailable";
+    if (sender.frameId !== 0 || !isChildDashboard(page)) return "unavailable";
     const { trustedOrigin } = await chrome.storage.local.get("trustedOrigin");
     if (!trustedOrigin) return "unconfigured";
     if (page.origin !== trustedOrigin) return "origin-mismatch";

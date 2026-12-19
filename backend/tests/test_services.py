@@ -129,10 +129,10 @@ def test_offline_app_samples_retry_in_order_with_original_ids():
     queue.add("notepad.exe", 5)
     attempts = []
     queue.flush(lambda sample: attempts.append(sample) or False)
-    now = 10
+    now = 10.5
     queue.add("notepad.exe", 5)
     queue.flush(lambda sample: attempts.append(sample) or True)
     assert not queue
     first, retry, later = attempts
-    assert retry == {**first, "age_seconds": 10}
+    assert retry == {**first, "age_seconds": 10, "age_ms": 10500}
     assert later["event_id"] != first["event_id"]

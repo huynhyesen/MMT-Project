@@ -19,6 +19,7 @@ function fakeBrowser(policy, { loseFirstResponse = false, trustedOrigin = origin
     const persistent = { trustedOrigin };
     const policyRequests = [];
     const reports = [];
+    const dashboardSyncs = [];
     const alerts = [];
     const warnings = [];
     const alarms = new Set();
@@ -30,6 +31,8 @@ function fakeBrowser(policy, { loseFirstResponse = false, trustedOrigin = origin
     let focused = true;
     let waitForPolicy;
     let policyStatus = 200;
+    let usageStatus = 200;
+    let dashboardReady = true;
 
     const chrome = {
         runtime: {
@@ -59,6 +62,10 @@ function fakeBrowser(policy, { loseFirstResponse = false, trustedOrigin = origin
         tabs: {
             query: async () => [{ windowId: 1, ...page }], get: async () => page,
             update: async (id, { url }) => { writes.push(url); page = { id, url }; },
+            sendMessage: async (id, message, options) => {
+                dashboardSyncs.push({ id, type: message.type, frameId: options.frameId, reports: reports.length });
+                return dashboardReady;
+            },
             onActivated: event("activated"), onUpdated: event("updated"), onRemoved: event("removed"),
         },
         declarativeNetRequest: {
@@ -94,24 +101,31 @@ function fakeBrowser(policy, { loseFirstResponse = false, trustedOrigin = origin
             }
             assert.equal(url, origin + "/web-tracking/usage");
             reports.push(payload);
+            if (usageStatus !== 200) return { ok: false, status: usageStatus };
+            if (payload.usage_reset_at_ms !== (policy.usage_reset_at_ms ?? 0)) {
+                return { ok: true, json: async () => ({ stale: true, recorded_seconds: 0 }) };
+            }
             if (loseFirstResponse && reports.length === 1) throw new Error("Response lost");
             if (policy.remaining?.[payload.host] != null) {
-                const left = Math.max(0, policy.remaining[payload.host] - payload.duration_seconds);
+                const recorded = Math.min(policy.remaining[payload.host], payload.duration_seconds);
+                const left = policy.remaining[payload.host] - recorded;
                 policy.remaining[payload.host] = left;
                 if (!left) {
                     policy.expired.push(payload.host);
                     policy.expired_usage = { [payload.host]: 1800 };
                 }
-                return { ok: true, json: async () => ({ remaining_seconds: left }) };
+                return { ok: true, json: async () => ({ remaining_seconds: left, recorded_seconds: recorded }) };
             }
-            return { ok: true, json: async () => ({}) };
+            return { ok: true, json: async () => ({ recorded_seconds: payload.duration_seconds }) };
         },
     });
     vm.runInContext(source, context);
     return {
-        handlers, writes, reports, alerts, warnings, policyRequests, persistent, alarms,
+        handlers, writes, reports, dashboardSyncs, alerts, warnings, policyRequests, persistent, alarms,
         tracking: () => structuredClone(storage.tracking),
         setPolicyStatus: status => { policyStatus = status; },
+        setUsageStatus: status => { usageStatus = status; },
+        setDashboardReady: ready => { dashboardReady = ready; },
         rules: () => installed,
         navigate: (url, audible = false) => { page = { id: 4, url, audible }; },
         setActivity: state => { activity = state; },
@@ -232,14 +246,139 @@ test("the worker records ordinary websites and redirects the active tab when its
     browser.navigate("https://www.lesson.example/watch?private=test", true);
     browser.handlers.activated();
     await browser.settle();
-    assert.deepEqual(browser.reports[0], { host: "ordinary.example", duration_seconds: 6, event_id: browser.reports[0].event_id });
+    assert.deepEqual(browser.reports[0], {
+        host: "ordinary.example", duration_seconds: 6, event_id: browser.reports[0].event_id, usage_reset_at_ms: 0,
+    });
 
     browser.setActivity("idle");
     browser.advance(4000);
     browser.handlers.message({ type: "pulse" }, { tab: { active: true } });
     await browser.settle();
-    assert.deepEqual(browser.reports[1], { host: "lesson.example", duration_seconds: 4, event_id: browser.reports[1].event_id });
+    assert.deepEqual(browser.reports[1], {
+        host: "lesson.example", duration_seconds: 4, event_id: browser.reports[1].event_id, usage_reset_at_ms: 0,
+    });
     assert.deepEqual(browser.writes, [extensionOrigin + "blocked.html?kind=expired&host=lesson.example"]);
+});
+
+test("returning to the child dashboard refreshes its clock after reporting the last tab's usage", async () => {
+    const browser = fakeBrowser({ targets: [], track_unrestricted: true });
+    assert.equal((await browser.connect()).status, "connected");
+
+    browser.navigate("https://lesson.example/");
+    browser.handlers.activated();
+    await browser.settle();
+    browser.advance(4500);
+    browser.handlers.message({ type: "pulse" }, { tab: { active: true } });
+    await browser.settle();
+    assert.equal(browser.reports.length, 0);
+    assert.equal(browser.dashboardSyncs.length, 0);
+
+    browser.navigate(origin + "/child/");
+    browser.handlers.activated();
+    await browser.settle();
+    assert.equal(browser.reports[0].duration_seconds, 4);
+    assert.deepEqual(browser.dashboardSyncs, [{ id: 4, type: "web-usage-synced", frameId: 0, reports: 1 }]);
+    assert.equal(browser.tracking().active, "");
+
+    browser.handlers.alarm({ name: "web-tracking-usage" });
+    browser.handlers.removed(33);
+    await browser.settle();
+    assert.equal(browser.dashboardSyncs.length, 1);
+});
+
+test("the child dashboard refreshes only after the worker retries a failed report", async () => {
+    const browser = fakeBrowser({ targets: [], track_unrestricted: true }, { loseFirstResponse: true });
+    await browser.connect();
+    browser.navigate("https://lesson.example/");
+    browser.handlers.activated();
+    await browser.settle();
+    browser.advance(4500);
+
+    browser.navigate(origin + "/child/");
+    browser.handlers.activated();
+    await browser.settle();
+    assert.equal(browser.reports.length, 1);
+    assert.equal(browser.dashboardSyncs.length, 0);
+
+    browser.handlers.alarm({ name: "web-tracking-usage" });
+    await browser.settle();
+    assert.deepEqual(browser.reports[1], browser.reports[0]);
+    assert.deepEqual(browser.dashboardSyncs, [{ id: 4, type: "web-usage-synced", frameId: 0, reports: 2 }]);
+});
+
+test("the worker retains an earlier usage acknowledgment until the child dashboard is active", async () => {
+    const browser = fakeBrowser({ targets: [], track_unrestricted: true });
+    await browser.connect();
+    browser.navigate("https://lesson.example/");
+    browser.handlers.activated();
+    await browser.settle();
+    browser.advance(4500);
+    browser.handlers.alarm({ name: "web-tracking-usage" });
+    await browser.settle();
+    assert.equal(browser.reports.length, 1);
+    assert.equal(browser.dashboardSyncs.length, 0);
+
+    browser.navigate(origin + "/child/");
+    browser.handlers.activated();
+    await browser.settle();
+    assert.equal(browser.reports.length, 1);
+    assert.deepEqual(browser.dashboardSyncs, [{ id: 4, type: "web-usage-synced", frameId: 0, reports: 1 }]);
+});
+
+test("the worker waits for a 503 retry and the last batch before telling the dashboard usage has synced", async () => {
+    const browser = fakeBrowser({ targets: [], track_unrestricted: true });
+    const flush = async () => {
+        browser.handlers.alarm({ name: "web-tracking-usage" });
+        await browser.settle();
+    };
+    await browser.connect();
+    browser.navigate("https://lesson.example/");
+    browser.handlers.activated();
+    await browser.settle();
+    browser.setUsageStatus(503);
+    for (let attempt = 0; attempt < 5; attempt++) {
+        browser.advance(35_000);
+        await flush();
+    }
+
+    browser.navigate(origin + "/child/");
+    browser.handlers.activated();
+    await browser.settle();
+    assert.equal(browser.tracking().pending["lesson.example"], 175_000);
+    assert.equal(browser.dashboardSyncs.length, 0);
+
+    browser.setUsageStatus(200);
+    await flush();
+    assert.deepEqual(browser.reports.at(-1), browser.reports[0]);
+    await flush();
+    assert.equal(browser.reports.at(-1).duration_seconds, 120);
+    assert.equal(browser.dashboardSyncs.length, 0);
+    await flush();
+    assert.equal(browser.reports.at(-1).duration_seconds, 20);
+    assert.equal(browser.dashboardSyncs.length, 1);
+});
+
+test("usage notification survives loading the child dashboard before it can listen", async () => {
+    const browser = fakeBrowser({ targets: [], track_unrestricted: true });
+    await browser.connect();
+    browser.navigate("https://lesson.example/");
+    browser.handlers.activated();
+    await browser.settle();
+    browser.advance(4000);
+
+    browser.setDashboardReady(false);
+    browser.navigate(origin + "/child/");
+    browser.handlers.updated(4, { url: origin + "/child/" });
+    await browser.settle();
+    assert.equal(browser.reports.length, 1);
+    assert.equal(browser.dashboardSyncs.length, 1);
+    assert.equal(browser.tracking().dashboardUsageChanged, true);
+
+    browser.setDashboardReady(true);
+    await browser.connect();
+    assert.equal(browser.reports.length, 1);
+    assert.equal(browser.dashboardSyncs.length, 2);
+    assert.equal(browser.tracking().dashboardUsageChanged, undefined);
 });
 
 test("reconnecting after restart removes old rules even when only packaged rules are needed", async () => {
@@ -308,7 +447,10 @@ test("the dashboard bridge reports pending and then the actual connection result
             dispatchEvent: event => { events.push(event); },
         },
         document: { documentElement: { dataset: { dashboard: "child" } } },
-        chrome: { runtime: { sendMessage: () => new Promise(resolve => { resolveConnection = resolve; }) } },
+        chrome: { runtime: {
+            onMessage: { addListener() {} },
+            sendMessage: () => new Promise(resolve => { resolveConnection = resolve; }),
+        } },
         CustomEvent: class {
             constructor(type, { detail }) { Object.assign(this, { type, detail }); }
         },
@@ -335,7 +477,9 @@ test("only the foreground tab is counted across connection renewals, blur and lo
     browser.setFocus(false);
     browser.handlers.focus(-1);
     await browser.settle();
-    assert.deepEqual(browser.reports, [{ host: "ordinary.example", duration_seconds: 5, event_id: browser.reports[0].event_id }]);
+    assert.deepEqual(browser.reports, [{
+        host: "ordinary.example", duration_seconds: 5, event_id: browser.reports[0].event_id, usage_reset_at_ms: 0,
+    }]);
 
     browser.advance(15000);
     browser.setFocus(true);
@@ -486,4 +630,31 @@ test("failed usage from the previous day is excluded and only the new day portio
     assert.equal(browser.reports[1].duration_seconds, 3);
     assert.equal(browser.reports[1].usage_day, "2026-12-08");
     assert.notEqual(browser.reports[1].event_id, browser.reports[0].event_id);
+});
+
+test("a usage reset discards earlier pending time and retains the portion after reset", async () => {
+    const policy = { targets: [], track_unrestricted: true, usage_reset_at_ms: 0 };
+    const browser = fakeBrowser(policy);
+    await browser.connect();
+    browser.navigate("https://lesson.example/");
+    browser.handlers.activated();
+    await browser.settle();
+    browser.setUsageStatus(503);
+    browser.advance(5000);
+    browser.handlers.alarm({ name: "web-tracking-usage" });
+    await browser.settle();
+    assert.equal(browser.reports[0].duration_seconds, 5);
+    assert.equal(browser.reports[0].usage_reset_at_ms, 0);
+
+    policy.usage_reset_at_ms = 8000;
+    browser.setUsageStatus(200);
+    browser.advance(5000);
+    browser.navigate(origin + "/child/");
+    browser.handlers.activated();
+    await browser.settle();
+    assert.equal(browser.reports.length, 2);
+    assert.equal(browser.reports[1].duration_seconds, 3);
+    assert.equal(browser.reports[1].usage_reset_at_ms, 8000);
+    assert.notEqual(browser.reports[1].event_id, browser.reports[0].event_id);
+    assert.equal(browser.dashboardSyncs.length, 1);
 });

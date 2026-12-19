@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, Integer, Boolean, DateTime, ForeignKey, Text, Index, false, true
+from sqlalchemy import BigInteger, Column, String, Integer, Boolean, DateTime, ForeignKey, Text, Index, false, true
 from sqlalchemy.sql import func
 from datetime import datetime
 import uuid
@@ -95,6 +95,13 @@ class UsageReceipt(Base):
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
 
 
+class UsageReset(Base):
+    __tablename__ = "usage_reset"
+
+    id = Column(Integer, primary_key=True)
+    cutoff_ms = Column(BigInteger, nullable=False)
+
+
 class MinimalTelemetryLog(Base):
     __tablename__ = "minimal_telemetry_logs"
     device_id = Column(String, ForeignKey("devices.id"), index=True)
@@ -160,3 +167,11 @@ class AlertLog(Base):
     category = Column(String(50), default="UNAPPROVED_ACCESS", server_default="UNAPPROVED_ACCESS")
     is_web = Column(Boolean, default=True)
     timestamp = Column(DateTime, server_default=func.now(), default=datetime.utcnow)
+
+
+class DeviceManualLock(Base):
+    __tablename__ = "device_manual_locks"
+
+    device_id = Column(String, ForeignKey("devices.id"), primary_key=True)
+    locked = Column(Boolean, nullable=False)
+    revision = Column(Integer, nullable=False)
