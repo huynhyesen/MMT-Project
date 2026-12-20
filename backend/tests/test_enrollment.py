@@ -835,7 +835,16 @@ def test_website_names_starting_with_system_process_prefixes_still_count(parent_
         assert parent.delete(f"/children/{profile['id']}").status_code == 200
 
 
-def test_browser_ui_counts_toward_the_device_quota_and_stops_during_manual_lock(parent_credentials):
+def test_dashboard_counts_toward_the_device_quota_and_respects_locks(parent_credentials, monkeypatch):
+    from app.services import curfew
+
+    current_curfew = curfew.current_curfew
+    bedtime = False
+
+    def schedule(db):
+        return current_curfew(db).model_copy(update={"is_within_curfew": bedtime})
+
+    monkeypatch.setattr(main, "current_curfew", schedule)
     with (
         TestClient(main.app, headers=basic(parent_credentials)) as parent,
         TestClient(main.app) as agent,
@@ -848,9 +857,10 @@ def test_browser_ui_counts_toward_the_device_quota_and_stops_during_manual_lock(
                 "Authorization": f"Bearer {device_id}.{security.dashboard_key(secret)}",
             }, json={"child_id": profile["id"], "pin": "2580"}).status_code == 200
             session = child.get("/web-tracking/session").json()
-            assert session["track_browser_ui"]
+            assert session["dashboard_reports_usage"] and session["track_browser_pages"]
+            assert not session["track_browser_ui"]
             headers = {"Authorization": f"Bearer {session['token']}"}
-            batch = {"host": None, "duration_seconds": 4}
+            batch = {"host": None, "dashboard": True, "duration_seconds": 4}
             receipt = child.post("/web-tracking/usage", headers=headers, json=batch).json()
             assert receipt["recorded_seconds"] == 4
 
@@ -861,6 +871,10 @@ def test_browser_ui_counts_toward_the_device_quota_and_stops_during_manual_lock(
             assert report["items"][0]["app_name"] == "trình duyệt"
             assert not report["items"][0]["can_set_limit"]
 
+            bedtime = True
+            during_curfew = child.post("/web-tracking/usage", headers=headers, json=batch).json()
+            assert during_curfew["recorded_seconds"] == 0 and during_curfew["paused"]
+            bedtime = False
             with database.SessionLocal() as db:
                 db.add(models.DeviceManualLock(device_id=device_id, locked=True, revision=1))
                 db.commit()

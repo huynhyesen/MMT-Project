@@ -237,6 +237,7 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
             const type = data.type || "";
             if (["MACHINE_LOCK_STATE", "LOCK_MACHINE", "UNLOCK_MACHINE"].includes(type)) {
                 machineLocked = type === "LOCK_MACHINE" || (type === "MACHINE_LOCK_STATE" && data.locked === true);
+                resetDashboardSample();
                 countdownSampleAt = null;
                 usageRequestId++;
                 renderCountdownDisplay();
@@ -550,6 +551,11 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
 
         let webTrackingAttempt = null;
         let webTrackingRequestId = 0;
+        let dashboardUsage = null;
+        let dashboardInputAt = -Infinity;
+        let dashboardSystemRequestId = 0;
+        const DASHBOARD_SAMPLE_MS = 3000;
+        const DASHBOARD_IDLE_MS = 60_000;
         const webTrackingMessages = {
             pending: "Đang kết nối với tiện ích lọc web…",
             connected: "Tiện ích đang lọc web và đếm giờ trong hồ sơ trình duyệt này.",
@@ -557,7 +563,7 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
             "origin-mismatch": `Địa chỉ trong tiện ích khác với trang này. Nhờ phụ huynh cập nhật tùy chọn tiện ích thành ${API_BASE}.`,
             "session-expired": "Phiên theo dõi web đã hết hạn. Đang thử kết nối lại.",
             unavailable: "Chưa kết nối được tiện ích lọc web. Góc Của Con sẽ tự thử lại.",
-            "not-detected": "Bật tiện ích Theo dõi và lọc web trên Chrome hoặc Edge, rồi tải lại Góc Của Con.",
+            "not-detected": "Bật tiện ích Theo dõi và lọc web để đếm giờ các trang web khác, rồi tải lại Góc Của Con.",
         };
 
         function showWebTrackingStatus(state) {
@@ -591,6 +597,113 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
             fetchUsageStats();
         });
 
+        function dashboardHasActivity(now) {
+            return currentChild && !document.hidden && document.hasFocus() && !machineLocked
+                && !countdownWakeupHour && countdownSeconds !== 0 && now - dashboardInputAt < DASHBOARD_IDLE_MS;
+        }
+
+        function rememberDashboardSession(session) {
+            // The Agent already counts foreground apps in browsers such as Firefox.
+            if (!session.dashboard_reports_usage || !/\bChrom(?:e|ium)\//.test(navigator.userAgent)) {
+                dashboardUsage = null;
+                return;
+            }
+            const { token, usage_day, usage_reset_at_ms } = session;
+            if (dashboardUsage && dashboardUsage.day === usage_day && dashboardUsage.reset === usage_reset_at_ms) {
+                dashboardUsage.token = token;
+                return;
+            }
+            dashboardUsage = { token, day: usage_day, reset: usage_reset_at_ms, pendingMs: 0 };
+            sampleDashboardUsage();
+        }
+
+        function dashboardSystemState() {
+            const requestId = ++dashboardSystemRequestId;
+            return new Promise(resolve => {
+                let timeout;
+                function finish(state) {
+                    clearTimeout(timeout);
+                    window.removeEventListener("dashboard-system-state-result", receive);
+                    resolve(state);
+                }
+                function receive(event) {
+                    if (event.detail?.requestId === requestId) finish(event.detail.state);
+                }
+                window.addEventListener("dashboard-system-state-result", receive);
+                timeout = setTimeout(finish, 1000);
+                const request = new CustomEvent("dashboard-system-state", { cancelable: true, detail: { requestId } });
+                if (window.dispatchEvent(request)) finish();
+            });
+        }
+
+        async function sampleDashboardUsage() {
+            const usage = dashboardUsage;
+            const now = performance.now();
+            if (!usage) return;
+            if (!dashboardHasActivity(now)) {
+                delete usage.sampleAt;
+                return;
+            }
+            if (usage.sending) return;
+            usage.sending = true;
+            try {
+                const state = await dashboardSystemState();
+                if (dashboardUsage !== usage || !dashboardHasActivity(performance.now()) || state === "locked") {
+                    delete usage.sampleAt;
+                    return;
+                }
+                const elapsed = now - usage.sampleAt;
+                usage.sampleAt = now;
+                if (elapsed > 0 && elapsed < 2 * DASHBOARD_SAMPLE_MS) usage.pendingMs += elapsed;
+                const seconds = Math.min(120, Math.floor(usage.pendingMs / 1000));
+                if (!seconds) return;
+
+                // getRandomValues is available on LAN HTTP, where randomUUID may be unavailable.
+                usage.batch ??= {
+                    host: null, dashboard: true, duration_seconds: seconds,
+                    event_id: Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join(""),
+                    usage_day: usage.day, usage_reset_at_ms: usage.reset,
+                };
+                const response = await fetch(`${API_BASE}/web-tracking/usage`, {
+                    method: "POST", credentials: "omit", signal: AbortSignal.timeout(5000),
+                    headers: { "Content-Type": "application/json", Authorization: `Bearer ${usage.token}` },
+                    body: JSON.stringify(usage.batch),
+                });
+                if (dashboardUsage !== usage) return;
+                if (response.status === 401) {
+                    dashboardUsage = null;
+                    connectWebTracking();
+                    return;
+                }
+                if (!response.ok) return;
+                const result = await response.json();
+                usage.pendingMs -= usage.batch.duration_seconds * 1000;
+                delete usage.batch;
+                if (result.stale || result.paused || result.daily_remaining === 0) {
+                    usage.pendingMs = 0;
+                    delete usage.sampleAt;
+                    if (result.stale) connectWebTracking();
+                }
+                fetchUsageStats();
+            } catch {
+                // Retry an unconfirmed batch with the same event ID.
+            } finally {
+                usage.sending = false;
+            }
+        }
+
+        function resetDashboardSample() {
+            if (dashboardUsage) delete dashboardUsage.sampleAt;
+        }
+
+        function markDashboardActivity() {
+            if (document.hidden || !document.hasFocus()) return;
+            const now = performance.now();
+            const wasIdle = now - dashboardInputAt >= DASHBOARD_IDLE_MS;
+            dashboardInputAt = now;
+            if (wasIdle) sampleDashboardUsage();
+        }
+
         async function connectWebTracking() {
             if (!currentChild || webTrackingAttempt) return;
             const attempt = { id: ++webTrackingRequestId, received: false };
@@ -602,9 +715,10 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
                     finishWebTracking(attempt, "unavailable");
                     return;
                 }
-                const { token } = await response.json();
+                const session = await response.json();
                 if (webTrackingAttempt !== attempt) return;
-                window.dispatchEvent(new CustomEvent("web-tracking-connect", { detail: { token, requestId: attempt.id } }));
+                rememberDashboardSession(session);
+                window.dispatchEvent(new CustomEvent("web-tracking-connect", { detail: { token: session.token, requestId: attempt.id } }));
                 if (webTrackingAttempt !== attempt) return;
                 if (attempt.received) {
                     attempt.timeout = setTimeout(() => finishWebTracking(attempt, "unavailable"), 30000);
@@ -739,6 +853,7 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
         function requireChildLogin() {
             if (!currentChild) return;
             currentChild = null;
+            dashboardUsage = null;
             countdownSeconds = -1;
             usageRequestId++;
             clearTimeout(socketRetry);
@@ -938,6 +1053,10 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
                 if (countdownWakeupHour || machineLocked) {
                     statusEl.textContent = countdownWakeupHour ? `🌙 Giới nghiêm (Mở lại lúc ${countdownWakeupHour})` : "🔒 Máy đang tạm khóa";
                     statusEl.className = "mt-1 text-xs font-semibold px-2.5 py-0.5 rounded-full inline-block bg-indigo-900/60 text-amber-300 border border-amber-300/40";
+                } else if (dashboardUsage && document.hasFocus() && sampleAge >= COUNTDOWN_SAMPLE_MS
+                    && performance.now() - dashboardInputAt >= DASHBOARD_IDLE_MS) {
+                    statusEl.textContent = "Tạm dừng vì chưa có thao tác";
+                    statusEl.className = "mt-1 text-xs font-semibold px-2.5 py-0.5 rounded-full inline-block bg-white/20 text-white";
                 } else if (countdownSeconds <= 5 * 60) {
                     statusEl.className = "mt-1 text-xs font-semibold px-2.5 py-0.5 rounded-full inline-block bg-rose-500/30 text-rose-200 animate-pulse";
                     statusEl.textContent = "⚠️ Sắp hết giờ (Còn dưới 5 phút!)";
@@ -1034,6 +1153,7 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
                 countdownSampleAt = Number.isFinite(age) && age >= 0 ? performance.now() - age : null;
                 countdownWakeupHour = data.is_bedtime ? data.wakeup_hour : null;
                 if (typeof data.manual_locked === "boolean") machineLocked = data.manual_locked;
+                if (machineLocked || countdownWakeupHour) resetDashboardSample();
                 if (countdownSeconds > 300) {
                     alert5Shown = false;
                     document.getElementById("graceful-alert-5m").classList.add("hidden");
@@ -1168,14 +1288,28 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
             fetchChildRequests();
 
             document.addEventListener("visibilitychange", () => {
+                resetDashboardSample();
                 if (document.hidden || !currentChild) return;
                 connectWebTracking();
                 fetchUsageStats();
             });
 
             window.addEventListener("focus", () => {
-                if (currentChild && !document.hidden) fetchUsageStats();
+                if (currentChild && !document.hidden) {
+                    dashboardInputAt = performance.now();
+                    sampleDashboardUsage();
+                    fetchUsageStats();
+                }
             });
+            window.addEventListener("blur", resetDashboardSample);
+            window.addEventListener("pagehide", resetDashboardSample);
+            for (const event of ["pointermove", "pointerdown", "keydown", "wheel"]) {
+                document.addEventListener(event, input => {
+                    if (input.isTrusted) markDashboardActivity();
+                }, { capture: true, passive: true });
+            }
+            markDashboardActivity();
+            setInterval(sampleDashboardUsage, DASHBOARD_SAMPLE_MS);
 
             setInterval(() => {
                 if (!currentChild || document.hidden) return;

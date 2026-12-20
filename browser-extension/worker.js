@@ -256,8 +256,9 @@ function accessKind(host, policy) {
 function usageTarget(page, address, { origin, policy }) {
     if (!page?.used || policy.manual_locked || curfewActive(policy) || dailyLimitReached(policy)) return "";
     if (address.origin === origin || !page.host) {
+        if (policy.dashboard_reports_usage && address.origin === origin && isChildDashboard(address)) return "";
         const browserPage = ["http:", "https:", "chrome:", "edge:", "file:"].includes(address.protocol);
-        return policy.track_browser_ui && browserPage ? BROWSER_USAGE : "";
+        return (policy.track_browser_pages || policy.track_browser_ui) && browserPage ? BROWSER_USAGE : "";
     }
     if (accessKind(page.host, policy)) return "";
     return policy.track_unrestricted || policy.targets?.includes(page.host) ? page.host : "";
@@ -507,6 +508,14 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     if (message.type === "pulse" && sender.tab?.active) {
         enqueueTracking({ inputTab: message.input && sender.frameId === 0 ? sender.tab.id : undefined });
         return;
+    }
+    if (message.type === "dashboard-system-state" && sender.frameId === 0 && sender.url) {
+        const address = new URL(sender.url);
+        if (!isChildDashboard(address)) return;
+        chrome.storage.local.get("trustedOrigin").then(async ({ trustedOrigin }) => {
+            respond(trustedOrigin === address.origin ? await chrome.idle.queryState(60) : null);
+        }).catch(() => respond(null));
+        return true;
     }
     if (message.type === "connect" && sender.url) {
         const observation = observePage();

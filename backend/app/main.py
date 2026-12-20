@@ -675,7 +675,10 @@ def browser_web_policy(db, device):
     usage = web_usage_seconds(db, device, curfew.timezone, day=day)
     policy = {
         "server_time_ms": int(curfew.server_time.timestamp() * 1000),
-        "track_browser_ui": True,
+        # Older extensions use this flag for both the dashboard and browser pages.
+        "track_browser_ui": False,
+        "track_browser_pages": True,
+        "dashboard_reports_usage": True,
         "manual_locked": manually_locked(db, device),
         "usage_day": day.isoformat(),
         "usage_day_start_ms": int(starts_at.timestamp() * 1000),
@@ -752,6 +755,8 @@ def commit_usage(db, receipt, result):
 @app.post("/web-tracking/usage", status_code=201)
 def record_web_usage(data: schemas.WebUsageCreate, request: Request, db: Session = Depends(database.get_db)):
     device = client_device(request)
+    if data.dashboard and data.host is not None:
+        raise HTTPException(422, "Thời gian ở Góc Của Con không gắn với tên miền.")
     receipt, replay = reserve_usage_receipt(db, device, "WEB", data.event_id)
     timezone_name = household_timezone(db)
     now = curfew_clock(timezone_name)
@@ -774,7 +779,7 @@ def record_web_usage(data: schemas.WebUsageCreate, request: Request, db: Session
     remaining = remaining_web_seconds(rule, used_seconds)
     daily_limit = daily_limit_for_device(db, device, day=day.isoformat())
     daily_remaining = max(0, daily_limit * 60 - daily_used_seconds)
-    paused = manually_locked(db, device)
+    paused = manually_locked(db, device) or (data.dashboard and current_curfew(db).is_within_curfew)
     counted_seconds = 0 if stale or paused else min(
         data.duration_seconds, daily_remaining, remaining if remaining is not None else data.duration_seconds,
     )

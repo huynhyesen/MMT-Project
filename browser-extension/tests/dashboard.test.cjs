@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const { webcrypto } = require("node:crypto");
 const { readFileSync } = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
@@ -8,16 +9,18 @@ const repo = path.join(__dirname, "..", "..");
 const origin = "http://127.0.0.1:8008";
 
 class DashboardEvent extends Event {
-    constructor(type, { detail }) {
-        super(type);
-        this.detail = detail;
+    constructor(type, options) {
+        super(type, options);
+        this.detail = options.detail;
     }
 }
 
 function dashboard(name, fetch) {
     const elements = new Map();
     const sockets = [];
+    const intervals = new Map();
     let now = 0;
+    let focused = true;
     const window = new EventTarget();
     window.innerWidth = 1024;
     function getElementById(id) {
@@ -38,14 +41,15 @@ function dashboard(name, fetch) {
         return elements.get(id);
     }
     const context = vm.createContext({
-        window, fetch, AbortSignal, Headers, URL, URLSearchParams, Event, CustomEvent: DashboardEvent,
+        window, fetch, AbortSignal, Headers, URL, URLSearchParams, Event, CustomEvent: DashboardEvent, crypto: webcrypto,
         location: { origin, href: `${origin}/${name}/`, hash: "" },
+        navigator: { userAgent: "Chrome/137.0" },
         document: Object.assign(new EventTarget(), {
-            getElementById, querySelectorAll: () => [], documentElement: { dataset: { dashboard: name } },
+            getElementById, hasFocus: () => focused, querySelectorAll: () => [], documentElement: { dataset: { dashboard: name } },
         }),
         localStorage: { getItem: () => null },
         performance: { now: () => now },
-        setInterval() {},
+        setInterval: (callback, delay) => { intervals.set(delay, callback); },
         setTimeout() {},
         clearTimeout() {},
         WebSocket: class {
@@ -56,7 +60,8 @@ function dashboard(name, fetch) {
     const run = code => vm.runInContext(code, context);
     run(readFileSync(path.join(repo, "backend", "app", "assets", "dashboard.js"), "utf8"));
     run(readFileSync(path.join(repo, `${name}-app`, "script.js"), "utf8"));
-    return { context, run, getElementById, sockets, advance: ms => { now += ms; } };
+    return { context, run, getElementById, sockets, intervals,
+        advance: ms => { now += ms; }, setFocus: value => { focused = value; } };
 }
 
 test("the parent dashboard reloads requests and alerts after reconnecting and opening their tabs", () => {
@@ -238,4 +243,59 @@ test("the countdown uses elapsed time between samples and pauses on a machine lo
     child.advance(20_000);
     child.run("renderCountdownDisplay()");
     assert.equal(clock.textContent, "00:19:53");
+});
+
+test("a focused child dashboard reports usage and updates the countdown without an extension", async () => {
+    const reports = [];
+    let used = 0;
+    const child = dashboard("child", async (url, options) => {
+        if (url === origin + "/web-tracking/session") {
+            return { ok: true, json: async () => ({
+                token: "dashboard-token", dashboard_reports_usage: true, usage_day: "2026-12-20", usage_reset_at_ms: 42,
+            }) };
+        }
+        if (url === origin + "/web-tracking/usage") {
+            assert.equal(options.headers.Authorization, "Bearer dashboard-token");
+            const batch = JSON.parse(options.body);
+            reports.push(batch);
+            if (reports.length === 1) return { ok: false, status: 503 };
+            used += batch.duration_seconds;
+            return { ok: true, json: async () => ({ daily_remaining: 1200 - used }) };
+        }
+        assert.equal(url, origin + "/usage-stats/");
+        return { ok: true, json: async () => ({ daily_limit_minutes: 20, remaining_seconds: 1200 - used }) };
+    });
+    child.run(`
+        fetchActiveChild = async () => { currentChild = { id: 1 }; };
+        fetchAllowedRules = () => {};
+        fetchChildRequests = () => {};
+    `);
+    child.context.window.dispatchEvent(new Event("DOMContentLoaded"));
+    await new Promise(setImmediate);
+    const sample = child.intervals.get(3000);
+
+    child.advance(3000);
+    await sample();
+    child.advance(3000);
+    await sample();
+    await new Promise(setImmediate);
+    assert.deepEqual(reports, [reports[0], reports[0]]);
+    assert.deepEqual(reports[0], {
+        host: null, dashboard: true, duration_seconds: 3, event_id: reports[0].event_id,
+        usage_day: "2026-12-20", usage_reset_at_ms: 42,
+    });
+    assert.match(reports[0].event_id, /^[0-9a-f]{32}$/);
+    assert.equal(child.getElementById("countdown-display").textContent, "00:19:57");
+
+    child.setFocus(false);
+    child.context.window.dispatchEvent(new Event("blur"));
+    child.advance(3000);
+    await sample();
+    child.setFocus(true);
+    child.advance(60_000);
+    await sample();
+    child.run("renderCountdownDisplay()");
+    assert.equal(reports.length, 2);
+    assert.equal(child.getElementById("countdown-display").textContent, "00:19:57");
+    assert.equal(child.getElementById("countdown-status").textContent, "Tạm dừng vì chưa có thao tác");
 });

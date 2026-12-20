@@ -547,6 +547,27 @@ test("foreground browser UI and websites count once, even when the machine clock
     ]);
 });
 
+test("the extension leaves the child dashboard to its own reporter and measures other tabs", async () => {
+    const browser = fakeBrowser({ targets: [], track_unrestricted: true, track_browser_pages: true, dashboard_reports_usage: true });
+    await browser.connect();
+    browser.advance(4500);
+    browser.handlers.message({ type: "pulse" }, { tab: { id: 4, active: true }, frameId: 0 });
+    await browser.settle();
+    assert.equal(browser.reports.length, 0);
+
+    browser.navigate("chrome://newtab/");
+    browser.handlers.activated();
+    await browser.settle();
+    browser.advance(4000);
+    browser.navigate("https://lesson.example/");
+    browser.handlers.activated();
+    await browser.settle();
+    browser.advance(4000);
+    browser.handlers.message({ type: "pulse" }, { tab: { id: 4, active: true }, frameId: 0 });
+    await browser.settle();
+    assert.deepEqual(browser.reports.map(report => [report.host, report.duration_seconds]), [[null, 4], ["lesson.example", 4]]);
+});
+
 test("trusted input on the foreground tab resumes usage while the browser idle state catches up", async () => {
     const browser = fakeBrowser({ targets: [], track_unrestricted: true });
     browser.navigate("https://lesson.example/");

@@ -26,6 +26,7 @@ class WebUsageCreate(BaseModel):
     event_id: UUID | None = None
     usage_day: date | None = None
     usage_reset_at_ms: int | None = Field(default=None, ge=0)
+    dashboard: bool = False
 
 
 class CheckPermissionRequest(BaseModel):

@@ -22,3 +22,17 @@ window.addEventListener("web-tracking-connect", async event => {
         report("unavailable");
     }
 });
+
+window.addEventListener("dashboard-system-state", async event => {
+    if (document.documentElement?.dataset.dashboard !== "child") return;
+    event.preventDefault();
+    let state;
+    try {
+        state = await chrome.runtime.sendMessage({ type: "dashboard-system-state" });
+    } catch {
+        // The dashboard can still observe its own focus when the extension is unavailable.
+    }
+    window.dispatchEvent(new CustomEvent("dashboard-system-state-result", {
+        detail: { requestId: event.detail?.requestId, state }
+    }));
+});
