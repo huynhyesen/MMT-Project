@@ -1,6 +1,8 @@
 # Python & Virtual Environments
 .env
 .venv/
+/.venv-backup-*/
+/.venv-setup.lock
 env/
 venv/
 __pycache__/
