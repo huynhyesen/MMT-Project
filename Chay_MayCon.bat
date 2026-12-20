@@ -1,10 +1,10 @@
 @echo off
 setlocal EnableDelayedExpansion
 chcp 65001 >nul
-title Trợ lý an toàn máy con
+title Tro ly an toan may con
 
 :: ========================================================
-:: 0. CỐ ĐỊNH THƯ MỤC LÀM VIỆC & TỰ ĐỘNG YÊU CẦU QUYỀN ADMIN
+:: 0. CO DINH THU MUC LAM VIEC & TU DONG YEU CAU QUYEN ADMIN
 :: ========================================================
 cd /d "%~dp0" || exit /b 1
 
@@ -18,7 +18,7 @@ if /i "%~1"=="--pair" (
     goto read_args
 )
 if /i "%~1"=="--server" goto read_server
-echo Cách dùng: Chay_MayCon.bat [--pair] [--server ĐỊA_CHỈ]
+echo Cach dung: Chay_MayCon.bat [--pair] [--server DIA_CHI]
 exit /b 1
 
 :read_server
@@ -30,13 +30,13 @@ shift
 goto read_args
 
 :missing_server
-echo [LỖI] Thiếu địa chỉ sau --server.
+echo [LOI] Thieu dia chi sau --server.
 exit /b 1
 
 :check_admin
 powershell -NoProfile -Command "if ([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { exit 0 }; exit 1"
 if errorlevel 1 (
-    echo [*] Đang yêu cầu quyền quản trị để áp dụng quy tắc ứng dụng...
+    echo [*] Dang yeu cau quyen quan tri de ap dung quy tac ung dung...
     set "AGENT_SCRIPT=%~f0"
     set "AGENT_DIR=%~dp0"
     powershell -NoProfile -Command "$launch = @{FilePath=$env:AGENT_SCRIPT; WorkingDirectory=$env:AGENT_DIR; Verb='RunAs'; PassThru=$true}; $launchArgs=@(); if ($env:AGENT_PAIR) {$launchArgs+='--pair'}; if ($env:AGENT_SERVER) {$launchArgs+=@('--server',([string][char]34 + $env:AGENT_SERVER + [char]34))}; if ($launchArgs.Count) {$launch.ArgumentList=$launchArgs}; try {$process = Start-Process @launch -Wait -ErrorAction Stop; exit $process.ExitCode} catch {exit 1}"
@@ -45,7 +45,7 @@ if errorlevel 1 (
 
 cls
 echo ========================================================
-echo       TRỢ LÝ AN TOÀN MÁY CON
+echo       TRO LY AN TOAN MAY CON
 echo ========================================================
 echo.
 
@@ -62,31 +62,31 @@ if not "!AGENT_SETUP_STATUS!"=="0" (
     exit /b 1
 )
 
-:: Dùng địa chỉ đã lưu cho máy đã ghép nối, trừ khi người dùng chỉ định --server.
+:: Dung dia chi da luu cho may da ghep noi, tru khi nguoi dung chi dinh --server.
 if not exist "agent\config.local.json" set "AGENT_PAIR=1"
 if not defined AGENT_PAIR goto run_agent
 if defined AGENT_SERVER goto read_pairing_code
 
-echo [*] Đang tự động dò tìm máy chủ phụ huynh trong mạng LAN...
+echo [*] Dang tu dong do tim may chu phu huynh trong mang LAN...
 set "default_server=http://127.0.0.1:8008"
 for /f "usebackq delims=" %%i in (`%AGENT_PYTHON% -c "from agent.lan_discovery import discover_parent_server; print(discover_parent_server(timeout=2.5) or '')" 2^>nul`) do (
     set "default_server=%%i"
 )
-set /p "AGENT_SERVER=Địa chỉ máy chủ phụ huynh [!default_server!]: "
+set /p "AGENT_SERVER=Dia chi may chu phu huynh [!default_server!]: "
 if not defined AGENT_SERVER set "AGENT_SERVER=!default_server!"
 
 :read_pairing_code
 set "pcode="
-set /p "pcode=Nhập mã ghép nối từ Cha Mẹ: "
+set /p "pcode=Nhap ma ghep noi tu Cha Me: "
 if not defined pcode (
-    echo [LỖI] Mã ghép nối không được để trống.
+    echo [LOI] Ma ghep noi khong duoc de trong.
     exit /b 1
 )
 "%AGENT_PYTHON%" "agent\agent_main.py" --pair-code "!pcode!" --server "!AGENT_SERVER!"
 goto agent_exit
 
 :run_agent
-echo [*] Đang khởi chạy Trợ lý An toàn...
+echo [*] Dang khoi chay Tro ly An toan...
 if defined AGENT_SERVER (
     "%AGENT_PYTHON%" "agent\agent_main.py" --server "!AGENT_SERVER!"
 ) else (
