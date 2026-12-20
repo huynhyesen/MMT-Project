@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 # Nạp các module thành phần cốt lõi của Agent
 from usage_queue import UsageQueue
 from monitor import (
-    elapsed_foreground_seconds, get_foreground_app, running_app_names, tracked_app,
+    elapsed_foreground_seconds, get_foreground_app, running_app_names, sample_clock, tracked_app,
 )
 from blocker import (
     kill_blocked_process,
@@ -147,7 +147,7 @@ def sync_allowed_rules(*, reset_usage=False):
     """Apply application rules and keep the current policy if the server is offline."""
     global ALLOWED_TARGETS, BLOCKED_APPS, APP_QUOTAS, last_policy_sync
     last_policy_sync = time.monotonic()
-    pending_usage.flush(send_telemetry)
+    pending_usage.flush(send_telemetry, limit=2)
     try:
         req = urllib.request.Request(f"{BACKEND_HTTP}/rules/", headers=device_headers(DEVICE_CONFIG))
         with urllib.request.urlopen(req, timeout=2) as response:
@@ -196,29 +196,39 @@ def send_telemetry(sample):
     except OSError:
         return False
 
-async def monitor_apps_task():
+async def monitor_apps_task(locks):
     """Áp dụng quy tắc ứng dụng và ghi thời gian sử dụng ở tiền cảnh."""
-    poll_interval = 5
+    poll_interval = 2
     previous_app = None
-    previous_sample = time.monotonic()
+    previous_sample = sample_clock()
+    remainder = 0.0
+    next_enforcement = 0
     previous_blocks = set()
     while True:
-        if time.monotonic() - last_policy_sync >= 30:
-            sync_allowed_rules()
-
         foreground_name = get_foreground_app()
         foreground_target = process_key(foreground_name or "")
-        foreground_app = tracked_app(foreground_name)
-        now = time.monotonic()
-        seconds = elapsed_foreground_seconds(previous_app, foreground_app, now - previous_sample, poll_interval)
-        previous_app, previous_sample = foreground_app, now
+        foreground_app = None if locks.is_locked else tracked_app(foreground_name)
+        now = sample_clock()
+        elapsed = elapsed_foreground_seconds(previous_app, foreground_app, now - previous_sample, poll_interval)
+        measured = remainder + elapsed if elapsed else 0
+        seconds = int(measured)
+        remainder = measured - seconds
         if seconds:
-            pending_usage.add(foreground_app, seconds)
+            pending_usage.add(previous_app, seconds)
             for target, (used, limit) in APP_QUOTAS.items():
-                if matches_app_rule(foreground_app, target):
+                if matches_app_rule(previous_app, target):
                     APP_QUOTAS[target] = (used + seconds, limit)
+        previous_app, previous_sample = foreground_app, now
 
-        pending_usage.flush(send_telemetry)
+        if time.monotonic() - last_policy_sync >= 30:
+            sync_allowed_rules()
+        else:
+            pending_usage.flush(send_telemetry, limit=2)
+
+        if now < next_enforcement:
+            await asyncio.sleep(max(0, now + poll_interval - sample_clock()))
+            continue
+        next_enforcement = now + 5
 
         blocked_now = set()
         notice_shown = False
@@ -253,7 +263,7 @@ async def monitor_apps_task():
                 pass
 
         previous_blocks = blocked_now
-        await asyncio.sleep(poll_interval)
+        await asyncio.sleep(max(0, now + poll_interval - sample_clock()))
 
 def apply_manual_lock(locks, locked):
     if DEVICE_CONFIG.get("manual_locked", False) != locked:
@@ -367,7 +377,7 @@ async def main():
         sync_allowed_rules()
         usage_changed = asyncio.Event()
         await asyncio.gather(
-            monitor_apps_task(),
+            monitor_apps_task(locks),
             listen_to_server(locks, usage_changed),
             check_bedtime_task(locks, usage_changed)
         )

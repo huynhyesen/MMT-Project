@@ -20,7 +20,8 @@ class WebHost(BaseModel):
     host: str = Field(min_length=1, max_length=253)
 
 
-class WebUsageCreate(WebHost):
+class WebUsageCreate(BaseModel):
+    host: str | None = Field(min_length=1, max_length=253)
     duration_seconds: int = Field(ge=1, le=120)
     event_id: UUID | None = None
     usage_day: date | None = None
@@ -104,6 +105,8 @@ class UsageStatsResponse(BaseModel): #default
     remaining_minutes: Optional[int] = 120
     total_seconds: Optional[int] = 0
     remaining_seconds: Optional[int] = 7200
+    latest_usage_age_ms: int | None = None
+    manual_locked: bool = False
     extension_label: Optional[str] = None
     items: List[UsageItemResponse]
 

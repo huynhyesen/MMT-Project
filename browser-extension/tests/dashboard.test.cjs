@@ -17,6 +17,7 @@ class DashboardEvent extends Event {
 function dashboard(name, fetch) {
     const elements = new Map();
     const sockets = [];
+    let now = 0;
     const window = new EventTarget();
     window.innerWidth = 1024;
     function getElementById(id) {
@@ -43,6 +44,7 @@ function dashboard(name, fetch) {
             getElementById, querySelectorAll: () => [], documentElement: { dataset: { dashboard: name } },
         }),
         localStorage: { getItem: () => null },
+        performance: { now: () => now },
         setInterval() {},
         setTimeout() {},
         clearTimeout() {},
@@ -54,7 +56,7 @@ function dashboard(name, fetch) {
     const run = code => vm.runInContext(code, context);
     run(readFileSync(path.join(repo, "backend", "app", "assets", "dashboard.js"), "utf8"));
     run(readFileSync(path.join(repo, `${name}-app`, "script.js"), "utf8"));
-    return { context, run, getElementById, sockets };
+    return { context, run, getElementById, sockets, advance: ms => { now += ms; } };
 }
 
 test("the parent dashboard reloads requests and alerts after reconnecting and opening their tabs", () => {
@@ -213,4 +215,27 @@ test("the dashboard replaces a stale countdown once browser usage has been saved
     notifyUsage(true);
     await new Promise(setImmediate);
     assert.equal(clock.textContent, "00:19:56");
+});
+
+test("the countdown uses elapsed time between samples and pauses on a machine lock", async () => {
+    let stats = { daily_limit_minutes: 20, remaining_seconds: 1200, latest_usage_age_ms: 0 };
+    const child = dashboard("child", async () => ({ ok: true, json: async () => stats }));
+    const clock = child.getElementById("countdown-display");
+    child.run("currentChild = { id: 1 }");
+    await child.run("fetchUsageStats()");
+    child.advance(3500);
+    child.run("renderCountdownDisplay()");
+    assert.equal(clock.textContent, "00:19:57");
+
+    stats = { ...stats, remaining_seconds: 1196, manual_locked: true };
+    await child.run("fetchUsageStats()");
+    child.advance(3000);
+    child.run("renderCountdownDisplay()");
+    assert.equal(clock.textContent, "00:19:56");
+
+    stats = { ...stats, remaining_seconds: 1193, manual_locked: false };
+    await child.run("fetchUsageStats()");
+    child.advance(20_000);
+    child.run("renderCountdownDisplay()");
+    assert.equal(clock.textContent, "00:19:53");
 });

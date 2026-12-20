@@ -5,6 +5,21 @@ const publicHostname = pageHost.includes(".") && !/^[\d.]+$|\.(?:local|localhost
 const youtube = pageHost === "youtube.com" || pageHost.endsWith(".youtube.com");
 let reportedPage;
 let warningPending = false;
+let lastInteraction = -Infinity;
+let lastInputPulse = -Infinity;
+
+function reportActivity(event) {
+    if (!event.isTrusted || document.hidden) return;
+    const now = performance.now();
+    lastInteraction = now;
+    if (now - lastInputPulse < 2000) return;
+    lastInputPulse = now;
+    chrome.runtime.sendMessage({ type: "pulse", input: true }).catch(() => {});
+}
+
+for (const event of ["pointermove", "pointerdown", "keydown", "wheel"]) {
+    document.addEventListener(event, reportActivity, { capture: true, passive: true });
+}
 
 function visibleHeadings(selector) {
     return Array.from(document.querySelectorAll(selector)).slice(0, 3)
@@ -14,7 +29,8 @@ function visibleHeadings(selector) {
 
 setInterval(async () => {
     if (document.hidden) return;
-    chrome.runtime.sendMessage({ type: "pulse" }).catch(() => {});
+    const pulse = performance.now() - lastInteraction < 60_000 ? { type: "pulse", input: true } : { type: "pulse" };
+    chrome.runtime.sendMessage(pulse).catch(() => {});
     if (!publicHostname || warningPending) return;
 
     const url = new URL(location.href);

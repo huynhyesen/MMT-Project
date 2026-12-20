@@ -26,6 +26,7 @@ function fakeBrowser(policy, { loseFirstResponse = false, trustedOrigin = origin
     const event = name => ({ addListener(callback) { handlers[name] = callback; } });
     let installed = [];
     let now = 1000;
+    let wallOffset = 0;
     let page = { id: 4, url: origin + "/child/" };
     let activity = "active";
     let focused = true;
@@ -76,7 +77,8 @@ function fakeBrowser(policy, { loseFirstResponse = false, trustedOrigin = origin
         },
     };
     const context = vm.createContext({
-        chrome, URL, AbortSignal, console, crypto: { randomUUID }, Date: { now: () => now },
+        chrome, URL, AbortSignal, console, crypto: { randomUUID }, Date: { now: () => now + wallOffset },
+        performance: { now: () => now, timeOrigin: 0 },
         fetch: async (url, options) => {
             if (url === extensionOrigin + "adult-rules.json") return { json: async () => adultRules };
             assert.equal(options.headers.Authorization, "Bearer " + token);
@@ -131,6 +133,7 @@ function fakeBrowser(policy, { loseFirstResponse = false, trustedOrigin = origin
         setActivity: state => { activity = state; },
         setFocus: active => { focused = active; },
         advance: ms => { now += ms; },
+        setWallOffset: ms => { wallOffset = ms; },
         restart: () => {
             for (const key of Object.keys(storage)) delete storage[key];
             handlers.startup();
@@ -294,7 +297,7 @@ test("returning to the child dashboard refreshes its clock after reporting the l
     browser.advance(4500);
     browser.handlers.message({ type: "pulse" }, { tab: { active: true } });
     await browser.settle();
-    assert.equal(browser.reports.length, 0);
+    assert.equal(browser.reports.length, 1);
     assert.equal(browser.dashboardSyncs.length, 0);
 
     browser.navigate(origin + "/child/");
@@ -516,6 +519,59 @@ test("only the foreground tab is counted across connection renewals, blur and lo
     assert.equal(browser.reports.length, 1);
 });
 
+test("foreground browser UI and websites count once, even when the machine clock changes", async () => {
+    const browser = fakeBrowser({ targets: [], track_unrestricted: true, track_browser_ui: true });
+    const pulse = () => browser.handlers.message({ type: "pulse" }, { tab: { id: 4, active: true }, frameId: 0 });
+    await browser.connect();
+    browser.advance(4000);
+    browser.setWallOffset(3_600_000);
+    pulse();
+    await browser.settle();
+
+    browser.navigate("https://lesson.example/page?private=1");
+    browser.handlers.activated();
+    await browser.settle();
+    browser.advance(4000);
+    browser.setWallOffset(-3_600_000);
+    pulse();
+    await browser.settle();
+
+    browser.advance(70_000);
+    browser.handlers.alarm({ name: "web-tracking-usage" });
+    await browser.settle();
+    browser.advance(4000);
+    pulse();
+    await browser.settle();
+    assert.deepEqual(browser.reports.map(report => [report.host, report.duration_seconds]), [
+        [null, 4], ["lesson.example", 4], ["lesson.example", 4],
+    ]);
+});
+
+test("trusted input on the foreground tab resumes usage while the browser idle state catches up", async () => {
+    const browser = fakeBrowser({ targets: [], track_unrestricted: true });
+    browser.navigate("https://lesson.example/");
+    browser.setActivity("idle");
+    await browser.connect();
+    const input = tabId => browser.handlers.message({ type: "pulse", input: true }, {
+        tab: { id: tabId, active: true }, frameId: 0,
+    });
+    input(5);
+    await browser.settle();
+    assert.equal(browser.tracking().active, "");
+    input(4);
+    await browser.settle();
+    browser.advance(4000);
+    input(4);
+    await browser.settle();
+    assert.equal(browser.reports[0].duration_seconds, 4);
+    browser.setActivity("locked");
+    browser.handlers.idle("locked");
+    await browser.settle();
+    input(4);
+    await browser.settle();
+    assert.equal(browser.tracking().active, "");
+});
+
 test("a delayed policy refresh preserves the timing of queued focus changes", async () => {
     const browser = fakeBrowser({ targets: [], track_unrestricted: true });
     await browser.connect();
@@ -560,16 +616,19 @@ test("metadata warnings send only the domain and skip classified websites", asyn
 
 function contentFixture(url) {
     let tick;
+    let now = 0;
+    const input = {};
     const sent = [];
     const location = new URL(url);
     const document = {
         hidden: false, title: "Bài học giáo dục giới tính",
+        addEventListener: (name, listener) => { input[name] = listener; },
         querySelectorAll: () => [],
         head: { querySelectorAll: () => [] },
     };
     const pulse = readFileSync(path.join(folder, "pulse.js"), "utf8");
     vm.runInNewContext(pulse, {
-        document, location, URL,
+        document, location, URL, performance: { now: () => now },
         getComputedStyle: () => ({ visibility: "visible" }),
         setInterval: callback => { tick = callback; },
         chrome: { runtime: { sendMessage: async message => {
@@ -577,8 +636,26 @@ function contentFixture(url) {
             return { handled: true };
         } } },
     });
-    return { document, location, sent, tick };
+    return { document, location, sent, tick, input, advance: ms => { now += ms; } };
 }
+
+test("content interaction reports only activity and throttles repeat events", async () => {
+    const { document, sent, tick, input, advance } = contentFixture("https://lesson.example/");
+    input.keydown({ isTrusted: false, key: "A" });
+    input.pointermove({ isTrusted: true });
+    input.wheel({ isTrusted: true });
+    advance(2000);
+    document.hidden = true;
+    input.wheel({ isTrusted: true });
+    document.hidden = false;
+    input.keydown({ isTrusted: true, key: "B" });
+    await tick();
+    advance(60_000);
+    await tick();
+    assert.deepEqual(sent, [
+        { type: "pulse", input: true }, { type: "pulse", input: true }, { type: "pulse", input: true }, { type: "pulse" },
+    ]);
+});
 
 test("visible headings supplement missing metadata and educational context reduces false alarms", async () => {
     const { document, sent, tick } = contentFixture("https://new.example/article");

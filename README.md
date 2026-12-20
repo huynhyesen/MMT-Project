@@ -84,7 +84,7 @@ Web thông thường và tên miền chưa phân loại được mở ngay. Trê
 | **Chặn** | Tiện ích chặn tên miền và tên miền con theo quy tắc đã lưu. |
 | **Hết giờ** | Tab đang sử dụng chuyển sang màn hình hết giờ và có nút **Xin thêm giờ**. |
 
-Đồng hồ trong **Góc Của Con** hiển thị thời gian Backend đã ghi nhận và làm mới định kỳ. Agent chỉ đo ứng dụng đang ở tiền cảnh khi người dùng vừa thao tác. Chrome và Edge được đo theo tab bằng tiện ích. Trên Linux, việc ghi giờ ứng dụng cần phiên X11 với `xprop` và `xprintidle`; phiên Wayland vẫn có thể ghi giờ web bằng tiện ích.
+Đồng hồ trong **Góc Của Con** cập nhật từng giây khi có mẫu hoạt động mới và đồng bộ lại với Backend khi quay về dashboard. Agent đo ứng dụng đang ở tiền cảnh khi người dùng vừa thao tác. Chrome và Edge được đo theo tab bằng tiện ích. Các trang như dashboard và tab mới được ghi chung là **Trình duyệt**. Trên Linux, việc ghi giờ ứng dụng cần phiên X11 với `xprop` và `xprintidle`. Phiên Wayland vẫn có thể ghi giờ web bằng tiện ích.
 
 Tiện ích đo thời gian khi tab được chọn và cửa sổ trình duyệt có tiêu điểm. Video đang phát có tiếng vẫn được tính trong tab hiển thị khi trẻ rời chuột và bàn phím. Báo cáo lưu tên miền và số giây. Ví dụ, `youtube.com` và `m.youtube.com` thuộc nhóm **Giải trí & Game**. Tên miền ngoài danh sách phân loại được xếp vào **Chưa phân loại**.
 

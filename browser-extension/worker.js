@@ -1,11 +1,14 @@
 const ALARM = "web-tracking-usage";
 const HOST_CAPTURE = "^https?://([a-z0-9.-]+)(?::[0-9]+)?(?:[/?#].*)?$";
 const MAX_SAMPLE_MS = 35_000;
+const USAGE_BATCH_MS = 3_000;
+const BROWSER_USAGE = "browser";
 const WEB_TOKEN = /^[0-9a-f-]{36}\.([0-9]{1,12})\.[0-9a-f]{64}$/;
 const CURFEW_RULE_ID = 1001;
 const DAILY_RULE_ID = 1002;
 let work = Promise.resolve();
 let adultRules;
+let serverClock;
 
 function enqueue(task) {
     work = work.then(task).catch(error => console.warn("Lỗi xử lý chính sách web", error));
@@ -57,8 +60,12 @@ function redirectRule(id, priority, kind, condition) {
     };
 }
 
+function policyTime(tick = performance.now(), wall = Date.now()) {
+    return serverClock ? serverClock.time + tick - serverClock.tick : wall;
+}
+
 function beforeDeadline(deadline) {
-    return !Number.isFinite(deadline) || Date.now() < deadline;
+    return !Number.isFinite(deadline) || policyTime() < deadline;
 }
 
 function curfewActive(policy) {
@@ -143,7 +150,7 @@ async function installTrackingPolicy(tracking) {
 
 async function removeExpiredRules({ discardUnknown = false } = {}) {
     const { ruleDeadlines = {} } = await chrome.storage.local.get("ruleDeadlines");
-    const now = Date.now();
+    const now = policyTime();
     const ended = deadline => Number.isFinite(deadline) ? now >= deadline : discardUnknown;
     const curfewEnded = ended(ruleDeadlines.curfew);
     const dayEnded = ended(ruleDeadlines.usageDay);
@@ -172,7 +179,7 @@ async function activeTracking() {
     if (!tracking) return null;
     const { trustedOrigin } = await chrome.storage.local.get("trustedOrigin");
     const expiration = WEB_TOKEN.exec(tracking.token)?.[1];
-    if (tracking.origin !== trustedOrigin || !expiration || Date.now() >= Number(expiration) * 1000) {
+    if (tracking.origin !== trustedOrigin || !expiration || (serverClock && !beforeDeadline(Number(expiration) * 1000))) {
         await endTracking();
         return null;
     }
@@ -198,11 +205,12 @@ async function setTrustedServer(value) {
         await installPolicy({}, null, { replaceAll: true });
         await chrome.storage.session.remove("tracking");
         await chrome.storage.local.set({ trustedOrigin: origin, ruleDeadlines: {} });
+        serverClock = undefined;
     }
     return { origin };
 }
 
-async function activePage({ windowId, idleState } = {}) {
+async function activePage({ windowId, idleState, inputTab } = {}) {
     if (windowId === chrome.windows.WINDOW_ID_NONE || idleState === "locked") return null;
     const [activity, window, [tab]] = await Promise.all([
         idleState ?? chrome.idle.queryState(60),
@@ -212,17 +220,16 @@ async function activePage({ windowId, idleState } = {}) {
             : { active: true, windowId }),
     ]);
     if (activity === "locked" || !window.focused || tab?.windowId !== window.id) return null;
-    if (!/^https?:\/\//i.test(tab.url ?? "")) return null;
+    if (!tab.url) return null;
     return {
         id: tab.id, host: hostname(tab.url), url: tab.url,
-        used: activity !== "idle" || (tab.audible && !tab.mutedInfo?.muted)
+        used: activity !== "idle" || tab.id === inputTab || (tab.audible && !tab.mutedInfo?.muted)
     };
 }
 
 function observePage(options) {
     // Read the foreground state before earlier policy requests can delay this event.
-    const at = Date.now();
-    return { at, page: activePage(options).catch(() => null) };
+    return { at: Date.now(), tick: performance.now(), page: activePage(options).catch(() => null) };
 }
 
 function enqueueTracking(options) {
@@ -246,6 +253,16 @@ function accessKind(host, policy) {
     return "";
 }
 
+function usageTarget(page, address, { origin, policy }) {
+    if (!page?.used || policy.manual_locked || curfewActive(policy) || dailyLimitReached(policy)) return "";
+    if (address.origin === origin || !page.host) {
+        const browserPage = ["http:", "https:", "chrome:", "edge:", "file:"].includes(address.protocol);
+        return policy.track_browser_ui && browserPage ? BROWSER_USAGE : "";
+    }
+    if (accessKind(page.host, policy)) return "";
+    return policy.track_unrestricted || policy.targets?.includes(page.host) ? page.host : "";
+}
+
 async function enforceActivePage(page, tracking) {
     if (!page?.host || new URL(page.url).origin === tracking.origin) return;
     const kind = accessKind(page.host, tracking.policy);
@@ -265,6 +282,9 @@ async function refreshPolicy(tracking) {
         if (!response.ok) return "unavailable";
         const policy = await response.json();
         if (!Array.isArray(policy.targets)) return "unavailable";
+        if (Number.isFinite(policy.server_time_ms)) {
+            serverClock = { time: policy.server_time_ms, tick: performance.now() };
+        }
         if (tracking.policy?.usage_day !== policy.usage_day
             || (tracking.policy?.usage_reset_at_ms ?? 0) !== (policy.usage_reset_at_ms ?? 0)) {
             tracking.pending = {};
@@ -303,7 +323,7 @@ async function sendPendingUsage(tracking) {
             await chrome.storage.session.set({ tracking });
             const response = await backendRequest(tracking, "/web-tracking/usage", {
                 method: "POST", headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ host, ...batch })
+                body: JSON.stringify({ host: host === BROWSER_USAGE ? null : host, ...batch })
             });
             if (response.status === 401) {
                 await endTracking();
@@ -315,6 +335,12 @@ async function sendPendingUsage(tracking) {
                 delete tracking.inflight[host];
                 tracking.pending[host] = ms - batch.duration_seconds * 1000;
                 if (tracking.pending[host] === 0) delete tracking.pending[host];
+                if (result.paused) {
+                    tracking.policy.manual_locked = true;
+                    tracking.pending = {};
+                    tracking.inflight = {};
+                    return true;
+                }
                 if (result.replayed || result.stale) {
                     await chrome.storage.session.set({ tracking });
                     if (!await refreshActivePolicy(tracking)) return false;
@@ -358,30 +384,34 @@ async function track(observation, { flush = false, refresh = false } = {}) {
     await removeExpiredRules();
     const tracking = await activeTracking();
     if (!tracking) return;
-    const now = observation.at;
-    const since = Math.max(tracking.since, now - MAX_SAMPLE_MS);
-    tracking.since = now;
+    const elapsed = tracking.clockOrigin === performance.timeOrigin
+        ? observation.tick - tracking.tick : observation.at - tracking.since;
+    tracking.since = observation.at;
+    tracking.tick = observation.tick;
+    tracking.clockOrigin = performance.timeOrigin;
     const page = await observation.page;
-    if (refresh || now >= (tracking.policy.usage_day_end_ms ?? Infinity)
+    if (refresh || tracking.policy.manual_locked && page?.used
+        || policyTime(observation.tick, observation.at) >= (tracking.policy.usage_day_end_ms ?? Infinity)
         || page && tracking.observedHost !== page.host) {
         if (!await refreshActivePolicy(tracking)) return;
     }
     const policy = tracking.policy;
-    const from = Math.max(since, policy.usage_day_start_ms ?? -Infinity, policy.usage_reset_at_ms ?? -Infinity);
+    const now = policyTime(observation.tick, observation.at);
+    // A late alarm can fire after resume. Start a fresh sample instead of charging the gap.
+    const duration = elapsed > 0 && elapsed <= MAX_SAMPLE_MS ? elapsed : 0;
+    const from = Math.max(now - duration, policy.usage_day_start_ms ?? -Infinity, policy.usage_reset_at_ms ?? -Infinity);
     const to = Math.min(now, policy.usage_day_end_ms ?? Infinity);
-    if (tracking.active && to > from) {
+    if (tracking.active && !policy.manual_locked && !curfewActive(policy) && to > from) {
         tracking.pending[tracking.active] = (tracking.pending[tracking.active] || 0) + to - from;
     }
     const pendingTotal = Object.values(tracking.pending).reduce((total, ms) => total + ms, 0);
     const nowAtLimit = Object.entries(tracking.pending).some(([host, ms]) =>
         ms >= (policy.remaining?.[host] ?? Infinity) * 1000
     ) || pendingTotal >= (policy.daily_remaining ?? Infinity) * 1000;
-    if ((flush || pendingTotal >= 30_000 || nowAtLimit) && !await sendPendingUsage(tracking)) return;
-    const host = page?.host || "";
+    if ((flush || pendingTotal >= USAGE_BATCH_MS || nowAtLimit) && !await sendPendingUsage(tracking)) return;
     const address = page && new URL(page.url);
-    const eligible = host && page.used && address.origin !== tracking.origin && !accessKind(host, tracking.policy);
-    tracking.active = eligible && (tracking.policy.track_unrestricted || tracking.policy.targets?.includes(host)) ? host : "";
-    tracking.observedHost = host;
+    tracking.active = usageTarget(page, address, tracking);
+    tracking.observedHost = page?.host || "";
     await chrome.storage.session.set({ tracking });
     await enforceActivePage(page, tracking);
     // Keep acknowledgments from earlier tab events until the dashboard can read the updated total.
@@ -419,7 +449,7 @@ async function connect(message, sender, observation) {
     if (!trustedOrigin) return "unconfigured";
     if (page.origin !== trustedOrigin) return "origin-mismatch";
     const expiration = WEB_TOKEN.exec(message.token)?.[1];
-    if (!expiration || Date.now() >= Number(expiration) * 1000) return "session-expired";
+    if (!expiration) return "session-expired";
     const old = await activeTracking();
     const sameProfile = old?.token.split(".")[0] === message.token.split(".")[0];
     const tracking = sameProfile
@@ -475,7 +505,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
         return true;
     }
     if (message.type === "pulse" && sender.tab?.active) {
-        enqueueTracking();
+        enqueueTracking({ inputTab: message.input && sender.frameId === 0 ? sender.tab.id : undefined });
         return;
     }
     if (message.type === "connect" && sender.url) {

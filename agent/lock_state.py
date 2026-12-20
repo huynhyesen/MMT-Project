@@ -20,6 +20,10 @@ class MachineLockState:
         self._daily = None
         self._visible = None
 
+    @property
+    def is_locked(self):
+        return self._visible is not None
+
     def set_manual(self, locked):
         entered = locked and self._manual is None
         self._manual = LockNotice("manual", "Phụ huynh đã tạm khóa máy tính từ xa") if locked else None

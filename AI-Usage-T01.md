@@ -6,9 +6,9 @@
 
 **Kho mã nguồn:** https://github.com/huynhyesen/MMT-Project
 
-**Thời gian ghi nhận:** 21/11/2026 01:16:06 – 10/12/2026 20:43:51 (UTC+7, mốc commit đối chiếu)
+**Thời gian ghi nhận:** 21/11/2026 đến 20/12/2026 (UTC+7)
 
-Nhật ký ghi nhận việc sửa lỗi, cải tiến chức năng, dọn dẹp mã nguồn và kiểm thử. Giờ trong bảng lấy từ commit Git để đối chiếu. Thời điểm gửi prompt chưa được xác nhận.
+Nhật ký ghi nhận việc sửa lỗi, cải tiến chức năng, dọn dẹp mã nguồn và kiểm thử. Bản ghi có liên kết Git dùng giờ commit để đối chiếu. Bản ghi chưa có commit dùng ngày thực hiện. Giờ gửi prompt chưa được xác nhận.
 
 ## W05 – 16/11/2026 đến 22/11/2026
 
@@ -48,4 +48,10 @@ Nhật ký ghi nhận việc sửa lỗi, cải tiến chức năng, dọn dẹp
 | T01-20261207-002 | 07/12/2026 21:13:33 (giờ commit) | `backend/app/main.py`<br>`backend/app/models.py`<br>`backend/app/services/curfew.py`<br>`backend/tests/test_enrollment.py`<br>[Commit `193cd70`](https://github.com/huynhyesen/MMT-Project/commit/193cd70) | Hoàng Yến | Bỏ `auto_migrate_db()` vì cơ sở dữ liệu cũ chỉ dùng để thử nghiệm. Bổ sung các trường và giá trị mặc định vào mô hình SQLAlchemy để tạo bảng mới. Sửa logic thiết lập hạn mức và giờ giới nghiêm qua nửa đêm. |
 | T01-20261210-001 | 10/12/2026 20:43:51 (giờ commit) | `backend/app/security.py`<br>`backend/app/database.py`<br>`backend/serve.py`<br>`browser-extension/worker.js`<br>`README.md`<br>[Commit `c7f9111`](https://github.com/huynhyesen/MMT-Project/commit/c7f9111) | Hoàng Yến | Bỏ tên MMT khỏi giao diện và tên biến. Đổi `MMT_PARENT_PASSWORD` thành `PARENT_PASSWORD` và đồng bộ tên cấu hình giữa launcher, Backend, Agent và tiện ích trình duyệt. |
 
+## W09 – 14/12/2026 đến 20/12/2026
 
+| ID prompt | Timestamp (UTC+7) | Đường dẫn file liên quan | Thành viên | Mục đích sử dụng AI |
+|---|---|---|---|---|
+| T01-20261220-001 | 20/12/2026 (ngày thực hiện, chưa commit) | `agent/agent_main.py`<br>`agent/monitor.py`<br>`agent/lock_state.py`<br>`browser-extension/pulse.js`<br>`browser-extension/worker.js`<br>`backend/app/main.py`<br>`backend/app/schemas.py`<br>`child-app/script.js` | Hoàng Yến | Tìm nguyên nhân bộ đếm cập nhật ngắt quãng và thời gian duyệt web bị bỏ sót. Sửa cách ghi nhận hoạt động khi đổi cửa sổ hoặc tab, tính thời lượng bằng đồng hồ đơn điệu và đồng bộ bộ đếm với Backend. Giữ điều kiện dừng khi khóa máy, đến giờ giới nghiêm hoặc hết hạn mức. |
+
+Bản sửa vượt qua 67 bài kiểm thử Python và 33 bài kiểm thử JavaScript. Bài thử trên Chrome với màn hình X11 ảo xác nhận Backend ghi nhận thời gian web và bộ đếm đồng bộ khi quay về Góc Của Con. Khóa và ngủ trên máy Windows thực tế còn cần xác nhận.

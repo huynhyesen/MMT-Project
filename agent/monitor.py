@@ -2,13 +2,14 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 import psutil
 
 BROWSER_PROCESSES = {
-    "chrome", "chromium", "chromium-browser", "msedge", "microsoft-edge", "firefox",
+    "chrome", "chromium", "chromium-browser", "msedge", "microsoft-edge",
     "brave", "brave-browser", "opera", "vivaldi", "coccoc", "browser",
-    "google-chrome", "google-chrome-stable", "microsoft-edge-stable", "firefox-esr",
+    "google-chrome", "google-chrome-stable", "microsoft-edge-stable",
 }
 
 IGNORE_SYSTEM_PROCS = {
@@ -43,14 +44,24 @@ def foreground_pid(max_idle_ms=60_000):
         try:
             import pywintypes
             import win32api
+            import win32con
             import win32gui
             import win32process
+            import win32service
         except ImportError:
             return None
         try:
             elapsed = (win32api.GetTickCount() - win32api.GetLastInputInfo()) & 0xFFFFFFFF
+            if elapsed >= max_idle_ms:
+                return None
+            desktop = win32service.OpenInputDesktop(0, False, win32con.DESKTOP_READOBJECTS)
+            try:
+                if win32service.GetUserObjectInformation(desktop, win32service.UOI_NAME).lower() != "default":
+                    return None
+            finally:
+                desktop.CloseDesktop()
             hwnd = win32gui.GetForegroundWindow()
-            if hwnd and elapsed < max_idle_ms:
+            if hwnd:
                 return win32process.GetWindowThreadProcessId(hwnd)[1]
         except (OSError, pywintypes.error):
             return None
@@ -90,8 +101,15 @@ def get_foreground_app():
         return None
 
 
+def sample_clock():
+    """Use a monotonic clock that includes suspend where available."""
+    if hasattr(time, "CLOCK_BOOTTIME"):
+        return time.clock_gettime(time.CLOCK_BOOTTIME)
+    return time.monotonic()
+
+
 def elapsed_foreground_seconds(previous, current, elapsed, poll_interval):
-    """Count only intervals bracketed by two observations of the same app."""
-    if not current or current != previous or elapsed >= 2 * poll_interval:
-        return 0
-    return min(poll_interval, max(0, int(elapsed)))
+    """Credit the previous app when both observations show desktop use."""
+    if previous and current and 0 < elapsed < 2 * poll_interval:
+        return elapsed
+    return 0

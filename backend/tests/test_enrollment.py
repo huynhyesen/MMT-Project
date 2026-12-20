@@ -835,6 +835,44 @@ def test_website_names_starting_with_system_process_prefixes_still_count(parent_
         assert parent.delete(f"/children/{profile['id']}").status_code == 200
 
 
+def test_browser_ui_counts_toward_the_device_quota_and_stops_during_manual_lock(parent_credentials):
+    with (
+        TestClient(main.app, headers=basic(parent_credentials)) as parent,
+        TestClient(main.app) as agent,
+        TestClient(main.app) as child,
+    ):
+        profile, credential = enroll(parent, agent, "Browser UI", "browser-ui")
+        device_id, secret = credential.split(".")
+        try:
+            assert child.post("/children/login", headers={
+                "Authorization": f"Bearer {device_id}.{security.dashboard_key(secret)}",
+            }, json={"child_id": profile["id"], "pin": "2580"}).status_code == 200
+            session = child.get("/web-tracking/session").json()
+            assert session["track_browser_ui"]
+            headers = {"Authorization": f"Bearer {session['token']}"}
+            batch = {"host": None, "duration_seconds": 4}
+            receipt = child.post("/web-tracking/usage", headers=headers, json=batch).json()
+            assert receipt["recorded_seconds"] == 4
+
+            report = child.get("/usage-stats/").json()
+            assert report["total_seconds"] == 4
+            assert report["remaining_seconds"] == receipt["daily_remaining"]
+            assert 0 <= report["latest_usage_age_ms"] < 6000
+            assert report["items"][0]["app_name"] == "trình duyệt"
+            assert not report["items"][0]["can_set_limit"]
+
+            with database.SessionLocal() as db:
+                db.add(models.DeviceManualLock(device_id=device_id, locked=True, revision=1))
+                db.commit()
+            assert child.get("/web-tracking/policy", headers=headers).json()["manual_locked"]
+            locked = child.post("/web-tracking/usage", headers=headers, json=batch).json()
+            assert locked["recorded_seconds"] == 0 and locked["paused"]
+            report = child.get("/usage-stats/").json()
+            assert report["manual_locked"] and report["total_seconds"] == 4
+        finally:
+            assert parent.delete(f"/children/{profile['id']}").status_code == 200
+
+
 @pytest.mark.parametrize("reset_endpoint", ["/reset/usage", "/reset/daily", "/reset/all"])
 def test_usage_before_manual_reset_is_discarded(parent_credentials, monkeypatch, tmp_path, reset_endpoint):
     from datetime import datetime, timedelta, timezone

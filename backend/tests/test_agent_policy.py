@@ -138,7 +138,7 @@ def test_agent_startup_and_policy_sync_only_apply_app_rules(monkeypatch):
             raise OSError("server offline")
         return StringIO(json.dumps(policy))
 
-    async def sync_after_reconnect():
+    async def sync_after_reconnect(_locks):
         assert agent["sync_allowed_rules"]()
 
     async def idle(*args):

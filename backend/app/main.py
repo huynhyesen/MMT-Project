@@ -658,6 +658,14 @@ def remaining_web_seconds(rule, used_seconds):
     return max(0, limit * 60 - used_seconds) if limit else None
 
 
+BROWSER_USAGE_NAME = "trình duyệt"
+
+
+def manually_locked(db, device):
+    state = db.get(models.DeviceManualLock, device.id) if device else None
+    return bool(state and state.locked)
+
+
 def browser_web_policy(db, device):
     curfew = current_curfew(db)
     day = curfew.server_time.astimezone(ZoneInfo(curfew.timezone)).date()
@@ -666,6 +674,9 @@ def browser_web_policy(db, device):
     rules = effective_web_rules(db, device, day=day.isoformat())
     usage = web_usage_seconds(db, device, curfew.timezone, day=day)
     policy = {
+        "server_time_ms": int(curfew.server_time.timestamp() * 1000),
+        "track_browser_ui": True,
+        "manual_locked": manually_locked(db, device),
         "usage_day": day.isoformat(),
         "usage_day_start_ms": int(starts_at.timestamp() * 1000),
         "usage_day_end_ms": int(ends_at.timestamp() * 1000),
@@ -752,22 +763,24 @@ def record_web_usage(data: schemas.WebUsageCreate, request: Request, db: Session
     if replay is not None and not stale:
         return {**replay, "replayed": True}
     host = normalize_host(data.host)
-    rule = web_rule_for_host(host, effective_web_rules(db, device, day=day.isoformat()))
-    if not host or is_adult_host(host) or (not stale and rule and rule.action != "ALLOW"):
+    rule = web_rule_for_host(host, effective_web_rules(db, device, day=day.isoformat())) if host else None
+    if data.host is not None and (not host or is_adult_host(host) or (not stale and rule and rule.action != "ALLOW")):
         raise HTTPException(403, "Tên miền chưa được phép theo dõi.")
 
     usage = web_usage_seconds(db, device, timezone_name, day=day)
-    used_seconds = usage.get(host, 0)
+    target = host or BROWSER_USAGE_NAME
+    used_seconds = usage.get(target, 0)
     daily_used_seconds = sum(usage.values())
     remaining = remaining_web_seconds(rule, used_seconds)
     daily_limit = daily_limit_for_device(db, device, day=day.isoformat())
     daily_remaining = max(0, daily_limit * 60 - daily_used_seconds)
-    counted_seconds = 0 if stale else min(
+    paused = manually_locked(db, device)
+    counted_seconds = 0 if stale or paused else min(
         data.duration_seconds, daily_remaining, remaining if remaining is not None else data.duration_seconds,
     )
     if counted_seconds:
         db.add(models.MinimalTelemetryLog(
-            device_id=device.id, app_name=host, domain=host, duration_seconds=counted_seconds,
+            device_id=device.id, app_name=target, domain=host or None, duration_seconds=counted_seconds,
             timestamp=now.astimezone(timezone.utc).replace(tzinfo=None),
         ))
     result = {
@@ -784,6 +797,8 @@ def record_web_usage(data: schemas.WebUsageCreate, request: Request, db: Session
         result["stale"] = True
         if replay is not None:
             result["replayed"] = True
+    if paused:
+        result["paused"] = True
     return commit_usage(db, receipt, result)
 
 
@@ -1447,14 +1462,19 @@ def get_usage_stats(request: Request, child_id: Optional[int] = None, db: Sessio
     if device:
         selected_child = db.get(models.ChildProfile, device.child_profile_id)
     curfew = current_curfew(db)
+    reported_at = curfew.server_time.replace(tzinfo=None)
 
     # Chỉ thống kê dữ liệu telemetry ghi trong ngày hiện tại của gia đình.
     real_usage_sec_map = {}
+    latest_usage = None
 
     logs = db.query(
         models.MinimalTelemetryLog.app_name,
         models.MinimalTelemetryLog.domain,
-        func.sum(models.MinimalTelemetryLog.duration_seconds).label("total_sec")
+        func.sum(models.MinimalTelemetryLog.duration_seconds).label("total_sec"),
+        func.max(models.MinimalTelemetryLog.timestamp).filter(
+            models.MinimalTelemetryLog.timestamp <= reported_at, models.MinimalTelemetryLog.duration_seconds > 0,
+        ).label("last_seen"),
     )
     if selected_child and not device:
         db_logs = []
@@ -1463,12 +1483,14 @@ def get_usage_stats(request: Request, child_id: Optional[int] = None, db: Sessio
             models.MinimalTelemetryLog.app_name, models.MinimalTelemetryLog.domain,
         ).all()
 
-    for app_name, domain, total_sec in db_logs:
+    for app_name, domain, total_sec, last_seen in db_logs:
         host = normalize_host(domain)
         name = host or (extract_target_name(app_name) or app_name).lower()
         if name and (host or not is_system_process(name)):
             key = (name, bool(host))
             real_usage_sec_map[key] = real_usage_sec_map.get(key, 0) + int(total_sec or 0)
+            if last_seen and (latest_usage is None or last_seen > latest_usage):
+                latest_usage = last_seen
 
     total_actual_sec = sum(real_usage_sec_map.values()) or 0
     total_minutes = total_actual_sec // 60
@@ -1493,7 +1515,7 @@ def get_usage_stats(request: Request, child_id: Optional[int] = None, db: Sessio
             limit_m = (rule.time_limit_minutes or 0) if rule else 0
         else:
             app_rule = app_rule_for_name(name, app_rules)
-            can_set_limit = app_rule is not None or not is_default_blocked_app(name)
+            can_set_limit = name != BROWSER_USAGE_NAME and (app_rule is not None or not is_default_blocked_app(name))
             limit_m = (app_rule.time_limit_minutes or 0) if app_rule and app_rule.action == "ALLOW" else 0
             if limit_m:
                 minutes = app_rule_usage(app_rule.target_value, app_usage) // 60
@@ -1528,6 +1550,9 @@ def get_usage_stats(request: Request, child_id: Optional[int] = None, db: Sessio
     child_daily_limit = daily_limit_for_device(db, device, active_child)
     child_remaining_seconds = max(0, (child_daily_limit * 60) - total_actual_sec)
     child_remaining = max(0, child_daily_limit - total_minutes)
+    latest_usage_age_ms = None
+    if device and latest_usage:
+        latest_usage_age_ms = int((reported_at - latest_usage).total_seconds() * 1000)
 
     last_approved_ext = owned_rows(db.query(models.ChildRequest), models.ChildRequest, device).filter(
         models.ChildRequest.request_type == "TIME_EXTENSION",
@@ -1564,6 +1589,8 @@ def get_usage_stats(request: Request, child_id: Optional[int] = None, db: Sessio
         remaining_minutes=child_remaining,
         total_seconds=total_actual_sec,
         remaining_seconds=child_remaining_seconds,
+        latest_usage_age_ms=latest_usage_age_ms,
+        manual_locked=manually_locked(db, device),
         extension_label=ext_label,
         items=items
     )

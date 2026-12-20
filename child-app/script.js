@@ -16,6 +16,11 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
 
         let ws = null;
         let countdownSeconds = -1;
+        let countdownSampleAt = null;
+        let countdownWakeupHour = null;
+        let machineLocked = false;
+        let usageRequestedAt = -Infinity;
+        const COUNTDOWN_SAMPLE_MS = 6000;
         let usageRequestId = 0;
         let selectedMinutes = 15;
         let alert15Shown = false;
@@ -230,6 +235,12 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
 
         function handleWebSocketMessage(data) {
             const type = data.type || "";
+            if (["MACHINE_LOCK_STATE", "LOCK_MACHINE", "UNLOCK_MACHINE"].includes(type)) {
+                machineLocked = type === "LOCK_MACHINE" || (type === "MACHINE_LOCK_STATE" && data.locked === true);
+                countdownSampleAt = null;
+                usageRequestId++;
+                renderCountdownDisplay();
+            }
             if (type === "MACHINE_LOCK_STATE") {
                 document.getElementById("emergency-lock-overlay").classList.toggle("hidden", !data.locked);
             } else if (type === "LOCK_MACHINE") {
@@ -893,8 +904,7 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
             }
 
             // Kẹp ở 0 nếu hết giờ
-            if (countdownSeconds <= 0) {
-                countdownSeconds = 0;
+            if (countdownSeconds === 0 && !countdownWakeupHour && !machineLocked) {
                 displayEl.textContent = "00:00:00";
                 if (statusEl) {
                     statusEl.className = "mt-1 text-xs font-semibold px-2.5 py-0.5 rounded-full inline-block bg-rose-500 text-white animate-pulse";
@@ -913,15 +923,22 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
                 alertExp.classList.add("hidden");
             }
 
-            const hours = Math.floor(countdownSeconds / 3600);
-            const minutes = Math.floor((countdownSeconds % 3600) / 60);
-            const seconds = countdownSeconds % 60;
+            const sampleAge = countdownSampleAt === null ? Infinity : performance.now() - countdownSampleAt;
+            const elapsed = !machineLocked && !countdownWakeupHour && sampleAge < COUNTDOWN_SAMPLE_MS
+                ? Math.floor(Math.max(0, sampleAge) / 1000) : 0;
+            const remaining = countdownSeconds ? Math.max(1, countdownSeconds - elapsed) : 0;
+            const hours = Math.floor(remaining / 3600);
+            const minutes = Math.floor((remaining % 3600) / 60);
+            const seconds = remaining % 60;
 
             const formatted = `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
-            displayEl.textContent = formatted;
+            if (displayEl.textContent !== formatted) displayEl.textContent = formatted;
 
             if (statusEl) {
-                if (countdownSeconds <= 5 * 60) {
+                if (countdownWakeupHour || machineLocked) {
+                    statusEl.textContent = countdownWakeupHour ? `🌙 Giới nghiêm (Mở lại lúc ${countdownWakeupHour})` : "🔒 Máy đang tạm khóa";
+                    statusEl.className = "mt-1 text-xs font-semibold px-2.5 py-0.5 rounded-full inline-block bg-indigo-900/60 text-amber-300 border border-amber-300/40";
+                } else if (countdownSeconds <= 5 * 60) {
                     statusEl.className = "mt-1 text-xs font-semibold px-2.5 py-0.5 rounded-full inline-block bg-rose-500/30 text-rose-200 animate-pulse";
                     statusEl.textContent = "⚠️ Sắp hết giờ (Còn dưới 5 phút!)";
                     if (!alert5Shown) {
@@ -949,8 +966,9 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
         // --- TẢI DỮ LIỆU THỐNG KÊ SỬ DỤNG (USAGE STATS) ---
         async function fetchUsageStats() {
             const requestId = ++usageRequestId;
+            usageRequestedAt = performance.now();
             try {
-                const res = await childFetch("/usage-stats/", { cache: "no-store" });
+                const res = await childFetch("/usage-stats/", { cache: "no-store", signal: AbortSignal.timeout(6000) });
                 if (!res.ok) return;
                 const data = await res.json();
                 if (requestId !== usageRequestId) return;
@@ -1012,6 +1030,10 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
                 pBar.className = pct >= 90 ? "bg-rose-400 h-3 rounded-full transition-all duration-500" : (pct >= 60 ? "bg-amber-400 h-3 rounded-full transition-all duration-500" : "bg-emerald-400 h-3 rounded-full transition-all duration-500");
 
                 countdownSeconds = Math.max(0, serverRemainingSec);
+                const age = data.latest_usage_age_ms;
+                countdownSampleAt = Number.isFinite(age) && age >= 0 ? performance.now() - age : null;
+                countdownWakeupHour = data.is_bedtime ? data.wakeup_hour : null;
+                if (typeof data.manual_locked === "boolean") machineLocked = data.manual_locked;
                 if (countdownSeconds > 300) {
                     alert5Shown = false;
                     document.getElementById("graceful-alert-5m").classList.add("hidden");
@@ -1033,16 +1055,7 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
                 if (wHourEl) wHourEl.textContent = wHour;
                 if (badgeEl) badgeEl.textContent = bHour === wHour ? "Giờ giới nghiêm đang tắt" : `Giới nghiêm ${bHour}–${wHour}`;
 
-                if (data.is_bedtime) {
-                    bedtimeBanner.classList.remove("hidden");
-                    const cdStatus = document.getElementById("countdown-status");
-                    if (cdStatus) {
-                        cdStatus.textContent = `🌙 Giới nghiêm (Mở lại lúc ${wHour})`;
-                        cdStatus.className = "mt-1 text-xs font-semibold px-2.5 py-0.5 rounded-full inline-block bg-indigo-900/60 text-amber-300 border border-amber-300/40";
-                    }
-                } else {
-                    bedtimeBanner.classList.add("hidden");
-                }
+                bedtimeBanner.classList.toggle("hidden", !data.is_bedtime);
 
                 // Bảng chi tiết
                 const tbody = document.getElementById("usage-table-body");
@@ -1160,11 +1173,20 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
                 fetchUsageStats();
             });
 
+            window.addEventListener("focus", () => {
+                if (currentChild && !document.hidden) fetchUsageStats();
+            });
+
+            setInterval(() => {
+                if (!currentChild || document.hidden) return;
+                renderCountdownDisplay();
+                if (performance.now() - usageRequestedAt >= 3000) fetchUsageStats();
+            }, 1000);
+
             // Định kỳ cập nhật dữ liệu ngầm mỗi 10 giây
             setInterval(() => {
                 if (!currentChild) return;
                 connectWebTracking();
                 fetchAllowedRules();
-                fetchUsageStats();
             }, 10000);
         });
