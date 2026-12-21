@@ -9,6 +9,7 @@ const DAILY_RULE_ID = 1002;
 let work = Promise.resolve();
 let adultRules;
 let serverClock;
+let provisionedOrigin;
 
 function enqueue(task) {
     work = work.then(task).catch(error => console.warn("Lỗi xử lý chính sách web", error));
@@ -43,6 +44,24 @@ function trustedServerOrigin(value) {
         return null;
     }
     return null;
+}
+
+async function readProvisionedOrigin() {
+    try {
+        const response = await fetch(chrome.runtime.getURL("backend-config.json"), { cache: "no-store" });
+        if (response.ok) return trustedServerOrigin((await response.json())?.origin);
+    } catch {
+        // A separately installed extension can use the address saved in its options.
+    }
+    return null;
+}
+
+async function serverSettings(reload = false) {
+    if (reload || !provisionedOrigin) provisionedOrigin = readProvisionedOrigin();
+    const origin = await provisionedOrigin;
+    if (origin) return { origin, preconfigured: true };
+    const { trustedOrigin } = await chrome.storage.local.get("trustedOrigin");
+    return { origin: trustedOrigin ?? null, preconfigured: false };
 }
 
 async function packagedAdultRules() {
@@ -177,9 +196,9 @@ async function endTracking() {
 async function activeTracking() {
     const { tracking } = await chrome.storage.session.get("tracking");
     if (!tracking) return null;
-    const { trustedOrigin } = await chrome.storage.local.get("trustedOrigin");
+    const { origin } = await serverSettings();
     const expiration = WEB_TOKEN.exec(tracking.token)?.[1];
-    if (tracking.origin !== trustedOrigin || !expiration || (serverClock && !beforeDeadline(Number(expiration) * 1000))) {
+    if (tracking.origin !== origin || !expiration || (serverClock && !beforeDeadline(Number(expiration) * 1000))) {
         await endTracking();
         return null;
     }
@@ -191,8 +210,8 @@ async function ensureUsageAlarm() {
 }
 
 async function initializeRules() {
-    const { trustedOrigin } = await chrome.storage.local.get("trustedOrigin");
-    await installPolicy({}, null, { replaceAll: !trustedOrigin });
+    const { origin } = await serverSettings(true);
+    await installPolicy({}, null, { replaceAll: !origin });
     await removeExpiredRules({ discardUnknown: true });
     await ensureUsageAlarm();
 }
@@ -200,8 +219,9 @@ async function initializeRules() {
 async function setTrustedServer(value) {
     const origin = trustedServerOrigin(value);
     if (!origin) return { error: "Nhập địa chỉ HTTP hoặc HTTPS của máy chủ, gồm cổng nếu có." };
-    const { trustedOrigin } = await chrome.storage.local.get("trustedOrigin");
-    if (origin !== trustedOrigin) {
+    const settings = await serverSettings(true);
+    if (settings.preconfigured) return { error: "Địa chỉ máy chủ đã được cấu hình sẵn." };
+    if (origin !== settings.origin) {
         await installPolicy({}, null, { replaceAll: true });
         await chrome.storage.session.remove("tracking");
         await chrome.storage.local.set({ trustedOrigin: origin, ruleDeadlines: {} });
@@ -446,16 +466,16 @@ function isChildDashboard(address) {
 async function connect(message, sender, observation) {
     const page = new URL(sender.url);
     if (sender.frameId !== 0 || !isChildDashboard(page)) return "unavailable";
-    const { trustedOrigin } = await chrome.storage.local.get("trustedOrigin");
-    if (!trustedOrigin) return "unconfigured";
-    if (page.origin !== trustedOrigin) return "origin-mismatch";
+    const { origin } = await serverSettings(true);
+    if (!origin) return "unconfigured";
+    if (page.origin !== origin) return "origin-mismatch";
     const expiration = WEB_TOKEN.exec(message.token)?.[1];
     if (!expiration) return "session-expired";
     const old = await activeTracking();
     const sameProfile = old?.token.split(".")[0] === message.token.split(".")[0];
     const tracking = sameProfile
         ? { ...old, token: message.token }
-        : { origin: trustedOrigin, token: message.token, since: observation.at, pending: {} };
+        : { origin, token: message.token, since: observation.at, pending: {} };
     const status = await refreshPolicy(tracking);
     if (status !== "connected") return status;
     await chrome.storage.session.set({ tracking });
@@ -497,6 +517,10 @@ async function reportContentWarning(sender) {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
+    if (message.type === "get-server" && sender.url === chrome.runtime.getURL("options.html")) {
+        enqueue(() => serverSettings(true)).then(respond);
+        return true;
+    }
     if (message.type === "set-server" && sender.url === chrome.runtime.getURL("options.html")) {
         enqueue(() => setTrustedServer(message.origin)).then(respond);
         return true;
@@ -512,8 +536,8 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     if (message.type === "dashboard-system-state" && sender.frameId === 0 && sender.url) {
         const address = new URL(sender.url);
         if (!isChildDashboard(address)) return;
-        chrome.storage.local.get("trustedOrigin").then(async ({ trustedOrigin }) => {
-            respond(trustedOrigin === address.origin ? await chrome.idle.queryState(60) : null);
+        serverSettings().then(async ({ origin }) => {
+            respond(origin === address.origin ? await chrome.idle.queryState(60) : null);
         }).catch(() => respond(null));
         return true;
     }
@@ -526,8 +550,8 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     }
     if (message.type === "blocked-page" && sender.url?.startsWith(chrome.runtime.getURL("blocked.html") + "?")) {
         enqueue(async () => {
-            const { trustedOrigin } = await chrome.storage.local.get("trustedOrigin");
-            if (!trustedOrigin) return null;
+            const { origin } = await serverSettings();
+            if (!origin) return null;
             await removeExpiredRules();
             const tracking = await activeTracking();
             const params = new URL(sender.url).searchParams;
@@ -535,7 +559,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
             const host = hostname("https://" + params.get("host"));
             if (tracking && kind === "adult" && host) await reportBlockedAdultHost(tracking, host);
             return {
-                origin: trustedOrigin,
+                origin,
                 used_seconds: kind === "daily"
                     ? tracking?.policy.daily_used_seconds : tracking?.policy.expired_usage?.[host]
             };

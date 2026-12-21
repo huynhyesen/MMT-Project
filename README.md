@@ -72,8 +72,11 @@ Cài tiện ích trong từng hồ sơ Chrome hoặc Edge mà trẻ sử dụng 
 
 1. Mở `chrome://extensions` hoặc `edge://extensions`.
 2. Bật **Chế độ dành cho nhà phát triển**, chọn **Tải tiện ích đã giải nén** (*Load unpacked*) và chọn thư mục `browser-extension` trong dự án.
-3. Phụ huynh mở **Tùy chọn tiện ích** của **Theo dõi và lọc web**, nhập và lưu địa chỉ Backend hiển thị trên máy phụ huynh, ví dụ `http://192.168.1.10:8008`. Nhập đúng giao thức, địa chỉ và cổng mà máy con dùng. Cập nhật lại mục này khi địa chỉ Backend thay đổi.
-4. Mở lại **Góc Của Con** từ Agent và đăng nhập PIN. Chờ dòng **Tiện ích đang lọc web và đếm giờ trong hồ sơ trình duyệt này**. Sau khi khởi động lại trình duyệt, mở lại dashboard để kết nối phiên theo dõi.
+3. Giữ Agent đã ghép nối chạy rồi mở **Góc Của Con** từ Agent và đăng nhập PIN. Agent ghi địa chỉ Backend vào cấu hình của tiện ích trong cùng bản cài. Chờ dòng **Tiện ích đang lọc web và đếm giờ trong hồ sơ trình duyệt này**. Sau khi khởi động lại trình duyệt, mở lại dashboard để kết nối phiên theo dõi.
+
+Khi cập nhật một máy đã ghép nối, chạy lại launcher Agent và bấm **Tải lại** trên thẻ tiện ích. Khi đổi địa chỉ Backend, dùng `--server` với launcher rồi mở lại Góc Của Con. Tiện ích đọc địa chỉ mới sau khi Agent kết nối thành công.
+
+Nếu phân phối riêng thư mục tiện ích cho một Backend cố định, người đóng gói có thể thêm `browser-extension/backend-config.json` chứa `{"origin": "https://phuhuynh.example.com"}` trước khi giao bộ cài. Địa chỉ phải là địa chỉ máy con dùng để mở Góc Của Con và có thể kèm cổng. Nếu cài riêng tiện ích mà chưa có file cấu hình, phụ huynh có thể lưu địa chỉ Backend trong **Tùy chọn tiện ích**.
 
 Web thông thường và tên miền chưa phân loại được mở ngay. Trên dashboard phụ huynh, dùng **Quy tắc Web/App** để đặt riêng một tên miền:
 

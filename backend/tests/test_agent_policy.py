@@ -106,6 +106,28 @@ def test_blocked_app_notice_is_dismissible_and_is_hidden_by_a_machine_lock(monke
     root.destroy.assert_called_once()
 
 
+def test_successful_agent_reconnect_provisions_browser_for_existing_pairing(monkeypatch, tmp_path):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "agent"))
+    cloud_sync = import_module("cloud_sync")
+    agent_config = tmp_path / "config.local.json"
+    browser_config = tmp_path / "backend-config.json"
+    monkeypatch.setattr(cloud_sync, "CONFIG_FILE_PATH", agent_config)
+    monkeypatch.setattr(cloud_sync, "BROWSER_CONFIG_PATH", browser_config)
+
+    first_origin = "http://192.168.1.10:8008"
+    config = {"backend_url": first_origin, "device_credential": "existing-device"}
+    cloud_sync.save_agent_config(config)
+    cloud_sync.persist_backend_url(config, first_origin)
+    assert json.loads(browser_config.read_text(encoding="utf-8")) == {"origin": first_origin}
+
+    next_origin = "https://parent.example.com"
+    cloud_sync.persist_backend_url(config, next_origin)
+    assert json.loads(browser_config.read_text(encoding="utf-8")) == {"origin": next_origin}
+    assert json.loads(agent_config.read_text(encoding="utf-8")) == {
+        "backend_url": next_origin, "device_credential": "existing-device",
+    }
+
+
 def test_agent_startup_and_policy_sync_only_apply_app_rules(monkeypatch):
     agent_dir = Path(__file__).resolve().parents[2] / "agent"
     monkeypatch.syspath_prepend(str(agent_dir))

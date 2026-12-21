@@ -24,3 +24,7 @@ agent/config.json
 # Local Agent enrollment credentials
 agent/config.local.json
 agent/.config-*
+
+# Browser setup provisioned by the paired Agent
+/browser-extension/backend-config.json
+/browser-extension/.config-*

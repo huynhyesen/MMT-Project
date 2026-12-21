@@ -10,6 +10,7 @@ from hwid import get_device_hwid, get_machine_info
 
 CONFIG_FILE_PATH = os.path.join(os.path.dirname(__file__), "config.local.json")
 LEGACY_CONFIG_PATH = os.path.join(os.path.dirname(__file__), "config.json")
+BROWSER_CONFIG_PATH = os.path.join(os.path.dirname(__file__), "..", "browser-extension", "backend-config.json")
 
 def load_agent_config() -> Dict[str, Any]:
     """Đọc cấu hình định danh và ghép nối của Agent."""
@@ -31,29 +32,51 @@ def load_agent_config() -> Dict[str, Any]:
             pass
     return default_config
 
-def save_agent_config(cfg: Dict[str, Any]):
-    """Lưu cấu hình Agent vào file cục bộ."""
-    directory = os.path.dirname(CONFIG_FILE_PATH)
+def write_local_config(path, config, *, readable_by_browser=False):
+    directory = os.path.dirname(path)
     fd, temporary = tempfile.mkstemp(prefix=".config-", dir=directory)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(cfg, f, indent=2, ensure_ascii=False)
-        os.replace(temporary, CONFIG_FILE_PATH)
+            json.dump(config, f, indent=2, ensure_ascii=False)
+        if readable_by_browser:
+            os.chmod(temporary, 0o644)
+        os.replace(temporary, path)
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
 
 
-def persist_backend_url(config, backend_url):
-    if config.get("backend_url") == backend_url:
+def save_agent_config(cfg: Dict[str, Any]):
+    """Lưu cấu hình Agent vào file cục bộ."""
+    write_local_config(CONFIG_FILE_PATH, cfg)
+
+
+def provision_browser_backend(backend_url):
+    if not os.path.isdir(os.path.dirname(BROWSER_CONFIG_PATH)):
         return
-    updated = {**config, "backend_url": backend_url}
+    settings = {"origin": backend_url}
     try:
-        save_agent_config(updated)
+        with open(BROWSER_CONFIG_PATH, encoding="utf-8") as file:
+            if json.load(file) == settings:
+                return
+    except (OSError, ValueError):
+        pass
+    try:
+        write_local_config(BROWSER_CONFIG_PATH, settings, readable_by_browser=True)
     except OSError as error:
-        print(f"⚠️ [AGENT] Không thể lưu địa chỉ máy chủ đã kết nối: {error}")
-        return
-    config.update(updated)
+        print(f"⚠️ [AGENT] Không thể lưu cấu hình tiện ích trình duyệt: {error}")
+
+
+def persist_backend_url(config, backend_url):
+    if config.get("backend_url") != backend_url:
+        updated = {**config, "backend_url": backend_url}
+        try:
+            save_agent_config(updated)
+        except OSError as error:
+            print(f"⚠️ [AGENT] Không thể lưu địa chỉ máy chủ đã kết nối: {error}")
+            return
+        config.update(updated)
+    provision_browser_backend(backend_url)
 
 
 def device_headers(config=None):
@@ -115,6 +138,7 @@ def pair_with_backend(pairing_code: str, backend_http: str = "http://127.0.0.1:8
             cfg["backend_url"] = backend_http
             cfg.pop("manual_locked", None)
             save_agent_config(cfg)
+            provision_browser_backend(backend_http)
             return data
     except urllib.error.HTTPError as e:
         err_msg = e.read().decode()

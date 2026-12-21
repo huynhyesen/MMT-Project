@@ -12,7 +12,7 @@ const origin = "http://127.0.0.1:8008";
 const extensionOrigin = "chrome-extension://fixture/";
 const token = "ab123456-cd12-34ef-5678-abcdefabcdef.1680000000." + "a".repeat(64);
 
-function fakeBrowser(policy, { loseFirstResponse = false, trustedOrigin = origin } = {}) {
+function fakeBrowser(policy, { loseFirstResponse = false, trustedOrigin = origin, configuredOrigin } = {}) {
     const handlers = {};
     const writes = [];
     const storage = {};
@@ -81,6 +81,9 @@ function fakeBrowser(policy, { loseFirstResponse = false, trustedOrigin = origin
         performance: { now: () => now, timeOrigin: 0 },
         fetch: async (url, options) => {
             if (url === extensionOrigin + "adult-rules.json") return { json: async () => adultRules };
+            if (url === extensionOrigin + "backend-config.json") {
+                return { ok: configuredOrigin !== undefined, json: async () => ({ origin: configuredOrigin }) };
+            }
             assert.equal(options.headers.Authorization, "Bearer " + token);
             const address = new URL(url);
             if (address.pathname === "/web-tracking/policy") {
@@ -128,6 +131,7 @@ function fakeBrowser(policy, { loseFirstResponse = false, trustedOrigin = origin
         setPolicyStatus: status => { policyStatus = status; },
         setUsageStatus: status => { usageStatus = status; },
         setDashboardReady: ready => { dashboardReady = ready; },
+        setConfiguredOrigin: server => { configuredOrigin = server; },
         rules: () => installed,
         navigate: (url, audible = false) => { page = { id: 4, url, audible }; },
         setActivity: state => { activity = state; },
@@ -206,6 +210,33 @@ test("only extension settings can set or change the trusted server", async () =>
     assert.equal(browser.policyRequests.at(-1), nextOrigin);
     assert.equal(browser.persistent.trustedOrigin, nextOrigin);
     assert(!JSON.stringify(browser.persistent).includes(token));
+});
+
+test("the extension connects as soon as the Agent provisions the backend address", async () => {
+    const browser = fakeBrowser({ targets: [], blocked: ["blocked.example"] }, { trustedOrigin: null });
+    assert.equal((await browser.connect()).status, "unconfigured");
+
+    browser.setConfiguredOrigin(`${origin}/`);
+    assert.equal((await browser.connect("https://different.example")).status, "origin-mismatch");
+    assert.deepEqual(browser.policyRequests, []);
+    assert.equal((await browser.connect()).status, "connected");
+    assert.equal(browser.tracking().origin, origin);
+    assert(browser.rules().some(rule => rule.id === 1000));
+    assert.equal(browser.persistent.trustedOrigin, null);
+
+    const nextOrigin = "http://192.168.1.20:8010";
+    assert.match((await browser.configure(nextOrigin)).error, /cấu hình sẵn/);
+    browser.setConfiguredOrigin(nextOrigin);
+    assert.equal((await browser.connect()).status, "origin-mismatch");
+    assert.equal((await browser.connect(nextOrigin)).status, "connected");
+    assert.deepEqual([...new Set(browser.policyRequests)], [origin, nextOrigin]);
+    assert.equal(browser.tracking().origin, nextOrigin);
+});
+
+test("an invalid provisioned address falls back to the saved options", async () => {
+    const browser = fakeBrowser({ targets: [] }, { configuredOrigin: "https://other.example/child/" });
+    assert.equal((await browser.connect()).status, "connected");
+    assert(browser.policyRequests.length > 0 && browser.policyRequests.every(address => address === origin));
 });
 
 test("the browser redirects adult and restricted sites, passing only the domain", async () => {

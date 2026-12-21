@@ -559,8 +559,8 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
         const webTrackingMessages = {
             pending: "Đang kết nối với tiện ích lọc web…",
             connected: "Tiện ích đang lọc web và đếm giờ trong hồ sơ trình duyệt này.",
-            unconfigured: `Mở tùy chọn tiện ích Theo dõi và lọc web rồi lưu địa chỉ ${API_BASE}.`,
-            "origin-mismatch": `Địa chỉ trong tiện ích khác với trang này. Nhờ phụ huynh cập nhật tùy chọn tiện ích thành ${API_BASE}.`,
+            unconfigured: "Chạy Agent đã ghép nối để thiết lập tiện ích. Với tiện ích cài riêng, nhờ phụ huynh lưu địa chỉ máy chủ trong tùy chọn tiện ích.",
+            "origin-mismatch": "Mở Góc Của Con từ Agent để dùng đúng máy chủ. Với tiện ích cài riêng, nhờ phụ huynh kiểm tra địa chỉ máy chủ trong tùy chọn tiện ích.",
             "session-expired": "Phiên theo dõi web đã hết hạn. Đang thử kết nối lại.",
             unavailable: "Chưa kết nối được tiện ích lọc web. Góc Của Con sẽ tự thử lại.",
             "not-detected": "Bật tiện ích Theo dõi và lọc web để đếm giờ các trang web khác, rồi tải lại Góc Của Con.",

@@ -282,8 +282,7 @@ async def listen_to_server(locks, usage_changed):
             active_uri = get_ws_url(BACKEND_HTTP)
             async with connect(active_uri, additional_headers=device_headers(DEVICE_CONFIG)) as websocket:
                 manual_lock_revision = -1
-                if "--server" in sys.argv:
-                    persist_backend_url(DEVICE_CONFIG, BACKEND_HTTP)
+                persist_backend_url(DEVICE_CONFIG, BACKEND_HTTP)
                 print(f"✅ [CLOUD RELAY] Đã kết nối kênh từ xa ({active_uri}) cho thiết bị: {DEVICE_HWID}")
                 await websocket.send(json.dumps({
                     "type": "AGENT_ONLINE",
