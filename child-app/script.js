@@ -153,6 +153,8 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
             if (window.innerWidth < 768 && mobileNav && !mobileNav.classList.contains('hidden')) {
                 mobileNav.classList.add('hidden');
             }
+            if (currentChild && tabName === "allowed") fetchAllowedRules();
+            if (currentChild && tabName === "stats") fetchUsageStats();
         }
 
         function toggleMobileMenu() {
@@ -299,7 +301,11 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
                 fetchChildRequests();
             } else if (type === "REQUESTS_RESET") {
                 fetchChildRequests();
-            } else if (["USAGE_RESET", "RULES_RESET", "FULL_RESET", "LIMIT_UPDATED", "ONBOARDING_UPDATED"].includes(type)) {
+            } else if (type === "RULES_UPDATED" || type === "LIMIT_UPDATED") {
+                connectWebTracking();
+                fetchAllowedRules();
+                fetchUsageStats();
+            } else if (["USAGE_RESET", "RULES_RESET", "FULL_RESET", "ONBOARDING_UPDATED"].includes(type)) {
                 showToast("⚙️ Dữ liệu hệ thống vừa được cập nhật!", "blue");
                 countdownSeconds = -1;
                 fetchAllowedRules();
@@ -491,11 +497,17 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
 
         // --- TẢI DANH SÁCH QUY TẮC ĐƯỢC PHÉP (ALLOWED RULES) ---
 
+        let rulesRequestId = 0;
+
         async function fetchAllowedRules() {
+            const childId = currentChild?.id;
+            if (childId == null) return;
+            const requestId = ++rulesRequestId;
             try {
-                const res = await childFetch("/rules/");
+                const res = await childFetch("/rules/", { cache: "no-store", signal: AbortSignal.timeout(6000) });
                 if (!res.ok) return;
                 const rules = await res.json();
+                if (requestId !== rulesRequestId || currentChild?.id !== childId) return;
                 const container = document.getElementById("allowed-list");
 
                 const allowed = rules.filter(r => r.action === "ALLOW");
@@ -508,23 +520,29 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
                 container.innerHTML = allowed.map(r => {
                     const isWeb = r.rule_type === "WEBSITE";
                     const icon = isWeb ? "🌐" : "💻";
-                    const remBadgeClass = r.is_expired ? "bg-rose-100 text-rose-800" : (r.remaining_minutes <= 15 ? "bg-amber-100 text-amber-800" : "bg-emerald-100 text-emerald-800");
+                    const usedSeconds = r.used_seconds ?? (r.used_minutes || 0) * 60;
+                    const hasLimit = r.time_limit_minutes > 0;
+                    const remainingSeconds = Math.max(0, r.time_limit_minutes * 60 - usedSeconds);
+                    const remainingLabel = !hasLimit ? "Không giới hạn" : r.is_expired
+                        ? r.remaining_formatted : `Còn ${formatUsageSeconds(remainingSeconds)}`;
+                    const remBadgeClass = r.is_expired ? "bg-rose-100 text-rose-800"
+                        : hasLimit && remainingSeconds <= 15 * 60 ? "bg-amber-100 text-amber-800" : "bg-emerald-100 text-emerald-800";
 
                     return `
-                        <div class="p-3.5 bg-slate-50 border border-slate-200 rounded-2xl flex items-center justify-between hover:bg-slate-100/70 transition">
-                            <div class="flex items-center gap-3">
-                                <div class="w-10 h-10 rounded-xl bg-white border border-slate-200 flex items-center justify-center text-lg shadow-xs">
+                        <div class="p-3.5 bg-slate-50 border border-slate-200 rounded-2xl flex items-center justify-between gap-2 hover:bg-slate-100/70 transition">
+                            <div class="flex min-w-0 items-center gap-3">
+                                <div class="w-10 h-10 shrink-0 rounded-xl bg-white border border-slate-200 flex items-center justify-center text-lg shadow-xs">
                                     ${icon}
                                 </div>
                                 <div>
-                                    <div class="font-bold text-xs text-slate-800 flex items-center gap-1.5">
+                                    <div class="font-bold text-xs text-slate-800 flex flex-wrap items-center gap-1.5">
                                         <span>${escapeHtml(r.target_value)}</span>
                                         <span class="text-[10px] px-1.5 py-0.2 rounded font-semibold ${remBadgeClass}">
-                                            ${r.remaining_formatted}
+                                            ${escapeHtml(remainingLabel)}
                                         </span>
                                     </div>
                                     <div class="text-[11px] text-slate-400 mt-0.5">
-                                        Đã dùng: ${Math.floor(r.used_seconds / 60)}p ${r.used_seconds % 60}s / Giới hạn: ${r.time_limit_minutes > 0 ? r.time_limit_minutes + 'p' : 'Không GH'}
+                                        Đã dùng: ${formatUsageSeconds(usedSeconds)} / Giới hạn: ${hasLimit ? r.time_limit_minutes + ' phút' : 'Không giới hạn'}
                                     </div>
                                 </div>
                             </div>
@@ -594,8 +612,13 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
             if (!currentChild || document.hidden) return;
             // Acknowledge only when the signed-in dashboard can refresh its data.
             event.preventDefault();
-            fetchUsageStats();
+            refreshChildTime();
         });
+
+        function refreshChildTime() {
+            fetchUsageStats();
+            if (document.getElementById("nav-allowed").classList.contains("active")) fetchAllowedRules();
+        }
 
         function dashboardHasActivity(now) {
             return currentChild && !document.hidden && document.hasFocus() && !machineLocked
@@ -1291,14 +1314,14 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
                 resetDashboardSample();
                 if (document.hidden || !currentChild) return;
                 connectWebTracking();
-                fetchUsageStats();
+                refreshChildTime();
             });
 
             window.addEventListener("focus", () => {
                 if (currentChild && !document.hidden) {
                     dashboardInputAt = performance.now();
                     sampleDashboardUsage();
-                    fetchUsageStats();
+                    refreshChildTime();
                 }
             });
             window.addEventListener("blur", resetDashboardSample);

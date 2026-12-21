@@ -25,20 +25,20 @@ def format_usage_duration(seconds: int) -> str:
 
 def format_remaining(
     limit_mins: int,
-    used_mins: int
+    used_seconds: int,
 ) -> tuple[int, str, bool]:
 
     if limit_mins <= 0:
         return 9999, "Không giới hạn", False
 
-    remaining = limit_mins - used_mins
+    remaining_seconds = limit_mins * 60 - used_seconds
 
-    if remaining <= 0:
+    if remaining_seconds <= 0:
         return 0, "Đã hết giờ (0 phút)", True
 
     return (
-        remaining,
-        f"Còn {format_duration(remaining)}",
+        (remaining_seconds + 59) // 60,
+        f"Còn {format_usage_duration(remaining_seconds)}",
         False
     )
 

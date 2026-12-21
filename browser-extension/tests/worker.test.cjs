@@ -250,6 +250,12 @@ test("the browser redirects adult and restricted sites, passing only the domain"
     );
     assert(match);
     assert.equal(new RegExp(match.condition.regexFilter).exec("https://test-p0rn.example/path?private=1")[1], "test-p0rn.example");
+    const hentai = browser.rules().find(rule => !rule.condition.requestDomains && rule.condition.regexFilter.includes("hentai"));
+    assert(hentai.action.redirect.regexSubstitution.includes("kind=adult"));
+    const pattern = new RegExp(hentai.condition.regexFilter);
+    assert.equal(pattern.exec("https://sub.readhentai.example:8443/path")[1], "sub.readhentai.example");
+    assert.equal(pattern.exec("https://hentailibrary.example/")[1], "hentailibrary.example");
+    assert(!pattern.test("https://school.example/hentai?keyword=hentai"));
     const listed = browser.rules().find(rule => rule.condition.requestDomains?.includes("hihisex.men"));
     assert(listed.action.redirect.regexSubstitution.includes("kind=adult"));
     assert.equal(new RegExp(listed.condition.regexFilter).exec("https://www.hihisex.men/path")[1], "www.hihisex.men");
@@ -711,10 +717,10 @@ test("content interaction reports only activity and throttles repeat events", as
 
 test("visible headings supplement missing metadata and educational context reduces false alarms", async () => {
     const { document, sent, tick } = contentFixture("https://new.example/article");
-    const heading = { innerText: "Tác hại của video khiêu dâm", getClientRects: () => [1] };
+    const heading = { innerText: "Tác hại của hentai", getClientRects: () => [1] };
     document.querySelectorAll = () => [heading];
     await tick();
-    heading.innerText = "Danh mục video khiêu dâm";
+    heading.innerText = "Danh mục hentai";
     await tick();
     await tick();
     assert.deepEqual(sent, [

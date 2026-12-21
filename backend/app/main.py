@@ -1209,7 +1209,7 @@ def rule_response(rule, *, target=None, action=None, used_seconds=None):
         used_seconds = (rule.used_minutes or 0) * 60
     used_minutes = used_seconds // 60
     limit = rule.time_limit_minutes if rule.time_limit_minutes is not None else 60
-    remaining, formatted, expired = format_remaining(limit, used_minutes)
+    remaining, formatted, expired = format_remaining(limit, used_seconds)
     return schemas.AppWebRuleResponse(
         id=rule.id, device_id=rule.device_id, rule_type=rule.rule_type,
         target_value=target or rule.target_value, action=action or rule.action,
@@ -1219,9 +1219,15 @@ def rule_response(rule, *, target=None, action=None, used_seconds=None):
 
 
 @app.get("/rules/", response_model=List[schemas.AppWebRuleResponse])
-def get_rules(request: Request, db: Session = Depends(database.get_db)):
+def get_rules(request: Request, child_id: Optional[int] = None, db: Session = Depends(database.get_db)):
     """Lấy danh sách các trang web / ứng dụng kèm thời gian giới hạn và thời gian còn lại."""
     device = client_device(request)
+    if device is None and child_id is not None:
+        if db.get(models.ChildProfile, child_id) is None:
+            raise HTTPException(404, "Không tìm thấy hồ sơ trẻ.")
+        device = db.query(models.Device).filter_by(child_profile_id=child_id).first()
+        if device is None:
+            return []
     website_rules = effective_web_rules(db, device) if device else {}
     rules = ([*website_rules.values(), *effective_rules(db, device, "APP").values()]
              if device else device_rules(db, device).all())
@@ -1347,7 +1353,7 @@ async def update_rule_limit(rule_id: str, limit_data: schemas.SetLimitRequest, d
     db.commit()
     db.refresh(rule)
 
-    rem_m, rem_str, expired = format_remaining(rule.time_limit_minutes, rule.used_minutes or 0)
+    rem_m, rem_str, expired = format_remaining(rule.time_limit_minutes, (rule.used_minutes or 0) * 60)
     
     await manager.broadcast_json({
         "type": "LIMIT_UPDATED",
@@ -1508,7 +1514,7 @@ def get_usage_stats(request: Request, child_id: Optional[int] = None, db: Sessio
     category_seconds = {"LEARNING": 0, "ENTERTAINMENT": 0, "SOCIAL": 0, "UTILITY": 0, "OTHER": 0, "ADULT": 0}
 
     for (name, is_web), seconds in sorted(real_usage_sec_map.items(), key=lambda item: item[1], reverse=True):
-        minutes = seconds // 60
+        used_seconds = seconds
         info = classify_item(name, is_web=is_web)
         cat = info["category"]
         tag = info["tag"]
@@ -1523,9 +1529,9 @@ def get_usage_stats(request: Request, child_id: Optional[int] = None, db: Sessio
             can_set_limit = name != BROWSER_USAGE_NAME and (app_rule is not None or not is_default_blocked_app(name))
             limit_m = (app_rule.time_limit_minutes or 0) if app_rule and app_rule.action == "ALLOW" else 0
             if limit_m:
-                minutes = app_rule_usage(app_rule.target_value, app_usage) // 60
+                used_seconds = app_rule_usage(app_rule.target_value, app_usage)
 
-        rem_m, rem_str, is_exp = format_remaining(limit_m, minutes)
+        rem_m, rem_str, is_exp = format_remaining(limit_m, used_seconds)
         if tag == "ADULT":
             rem_m, rem_str = 0, "Chặn theo bộ lọc"
 

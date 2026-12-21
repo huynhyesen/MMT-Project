@@ -1,4 +1,4 @@
-const adultContent = /(?<![\p{L}\p{N}])(?:phim\s*(?:18\+|người lớn|cấp 3)|video\s*khiêu dâm|sex videos?|porn(?:ographic)? videos?|hardcore porn)(?![\p{L}\p{N}])/iu;
+const adultContent = /(?<![\p{L}\p{N}])(?:phim\s*(?:18\+|người lớn|cấp 3)|video\s*khiêu dâm|sex videos?|porn(?:ographic)? videos?|hardcore porn|hentai)(?![\p{L}\p{N}])/iu;
 const educationalContext = /giáo dục giới tính|phòng chống|tác hại(?: của)?|sex education|prevention of|harms of/iu;
 const pageHost = location.hostname.replace(/\.$/, "");
 const publicHostname = pageHost.includes(".") && !/^[\d.]+$|\.(?:local|localhost|internal|lan|home\.arpa)$/i.test(pageHost);

@@ -83,9 +83,12 @@ def test_format_duration():
 
 
 def test_format_remaining():
-    result = format_remaining(120, 90)
+    result = format_remaining(120, 90 * 60)
 
     assert result == (30, "Còn 30 phút", False)
+    assert format_remaining(30, 17) == (30, "Còn 29 phút 43 giây", False)
+    assert format_remaining(1, 59) == (1, "Còn 1 giây", False)
+    assert format_remaining(1, 60) == (0, "Đã hết giờ (0 phút)", True)
 
 
 def test_curfew_overnight():
@@ -107,6 +110,9 @@ def test_adult_policy_matches_hostname_labels_without_reading_page_paths():
     assert is_adult_host(normalize_host("https://sub.hihisex.men/"))
     assert not is_adult_host(normalize_host("https://hihisex.men.example/"))
     assert not is_adult_host(normalize_host("https://school.example/lesson-about-porn"))
+    assert is_adult_host(normalize_host("https://www.HentaiLibrary.example/"))
+    assert is_adult_host(normalize_host("https://sub.readhentai.example:8443/"))
+    assert not is_adult_host(normalize_host("https://school.example/lesson?keyword=hentai"))
 
 
 

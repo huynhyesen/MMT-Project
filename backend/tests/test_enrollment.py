@@ -366,6 +366,10 @@ def test_youtube_approval_counts_as_entertainment(parent_credentials, monkeypatc
         ):
             assert parent.post("/curfew/", json={"bedtime": "00:00", "wakeup_time": "00:00"}).status_code == 200
             profile, credential = enroll(parent, agent, "YouTube test", "youtube")
+            assert parent.post("/rules/", json={
+                "rule_type": "WEBSITE", "target_value": "youtube.com", "action": "ASK", "time_limit_minutes": 60,
+            }).status_code == 201
+            other = parent.post("/children/", json={"name": "Other profile", "pin": "2580"}).json()
             device_id, token = credential.split(".")
             enrollment = {"Authorization": f"Bearer {device_id}.{security.dashboard_key(token)}"}
             login = child_browser.post("/children/login", headers=enrollment, json={
@@ -404,8 +408,21 @@ def test_youtube_approval_counts_as_entertainment(parent_credentials, monkeypatc
             assert item["tag"] == "ENTERTAINMENT"
             assert item["duration_formatted"] == "17 giây"
             assert item["time_limit_minutes"] == 30
+            assert item["remaining_formatted"] == "Còn 29 phút 43 giây"
             assert stats["entertainment_seconds"] == 17
             assert stats["entertainment_formatted"] == "17 giây"
+
+            def youtube_rule(browser, path):
+                rules = browser.get(path).raise_for_status().json()
+                return next(rule for rule in rules if rule["target_value"] == "youtube.com")
+
+            applied = youtube_rule(parent, f"/rules/?child_id={profile['id']}")
+            assert (applied["action"], applied["time_limit_minutes"], applied["used_seconds"]) == ("ALLOW", 30, 17)
+            assert applied["remaining_formatted"] == item["remaining_formatted"]
+            for path in ("/rules/", f"/rules/?child_id={other['id']}"):
+                saved = youtube_rule(parent, path)
+                assert (saved["action"], saved["time_limit_minutes"], saved["used_seconds"]) == ("ASK", 60, 0)
+            assert youtube_rule(agent, f"/rules/?child_id={other['id']}") == applied
 
             with database.SessionLocal() as db:
                 db.add(models.MinimalTelemetryLog(
@@ -417,6 +434,9 @@ def test_youtube_approval_counts_as_entertainment(parent_credentials, monkeypatc
                 "host": "youtube.com", "duration_seconds": 1,
             }).status_code == 201
             assert child_browser.post("/check-permission/", json=target).json()["is_expired"] is True
+            expired = youtube_rule(parent, f"/rules/?child_id={profile['id']}")
+            assert expired["used_seconds"] == 1800
+            assert expired["is_expired"] is True
     finally:
         engine.dispose()
 

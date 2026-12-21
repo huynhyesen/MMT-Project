@@ -136,7 +136,7 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
             if (window.innerWidth < 768 && mobileNav && !mobileNav.classList.contains('hidden')) {
                 mobileNav.classList.add('hidden');
             }
-            refreshVisibleUsageStats();
+            refreshVisibleUsage();
             if (tabName === "curfew") fetchCurfew();
             if (tabName === "requests") fetchRequests();
             if (tabName === "alerts") fetchAlerts();
@@ -478,10 +478,10 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
             }
         }
 
-        function refreshVisibleUsageStats() {
-            if (!document.hidden && ["overview", "stats"].includes(currentActiveTab)) {
-                fetchUsageStats();
-            }
+        function refreshVisibleUsage() {
+            if (document.hidden) return;
+            if (["overview", "stats"].includes(currentActiveTab)) fetchUsageStats();
+            if (currentActiveTab === "rules") fetchRules();
         }
 
         async function fetchUsageStats() {
@@ -751,7 +751,9 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
 
                 const overviewStatus = document.getElementById("overview-child-status");
                 const active = currentChildren.find(c => c.id === selectedChildId) || currentChildren[0];
+                const previousChildId = selectedChildId;
                 selectedChildId = active?.id ?? null;
+                if (selectedChildId !== previousChildId && currentActiveTab === "rules") fetchRules();
                 if (active) {
                     if (headerActive) headerActive.textContent = `${active.avatar || '🧒'} ${active.name}`;
                     if (overviewChild) overviewChild.textContent = `${active.avatar || '🧒'} ${active.name}`;
@@ -1073,12 +1075,19 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
             if (message) sendRemoteDeviceCommand(hwid, "MESSAGE", { message });
         }
 
+        let rulesRequestId = 0;
+
         async function fetchRules() {
             const listEl = document.getElementById("rules-list");
             if (!listEl) return;
+            const childId = document.getElementById("rules-scope").value === "child" ? selectedChildId : null;
+            const query = childId === null ? "" : `?child_id=${childId}`;
+            const requestId = ++rulesRequestId;
             try {
-                const res = await consoleFetch(`${API_BASE}/rules/`);
+                const res = await consoleFetch(`${API_BASE}/rules/${query}`);
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
                 const rules = await res.json();
+                if (requestId !== rulesRequestId) return;
                 listEl.innerHTML = "";
 
                 if (rules.length === 0) {
@@ -1094,7 +1103,14 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
                     const badgeText = isAllow ? "Cho mở" : r.action === "ASK" ? "Cần xin phép" : "Chặn";
                     const icon = r.rule_type === "WEBSITE" ? "🌐" : "📱";
 
-                    let remText = r.time_limit_minutes > 0 ? `${r.remaining_formatted}` : "Vô hạn";
+                    const limitText = r.time_limit_minutes > 0 ? `${r.time_limit_minutes} phút` : "Không giới hạn";
+                    let details = "";
+                    if (isAllow) {
+                        details = `Giới hạn: ${limitText}`;
+                        if (childId !== null && r.time_limit_minutes > 0) details += ` · ${r.remaining_formatted}`;
+                    } else if (r.action === "ASK" && r.time_limit_minutes > 0) {
+                        details = `Tối đa khi duyệt: ${limitText}`;
+                    }
 
                     card.className = "p-3.5 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between text-xs";
                     card.innerHTML = `
@@ -1102,19 +1118,20 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
                             <span>${icon}</span>
                             <div>
                                 <span class="font-bold text-slate-700 block truncate">${escapeHtml(r.target_value)}</span>
-                                <span class="text-[10px] text-slate-500">Giới hạn: ${r.time_limit_minutes > 0 ? r.time_limit_minutes + 'p' : 'Vô hạn'} (${remText})</span>
+                                ${details ? `<span class="text-[10px] text-slate-500">${escapeHtml(details)}</span>` : ""}
                             </div>
                         </div>
                         <div class="flex items-center gap-2">
                             <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full border ${badgeBg}">${badgeText}</span>
-                            <button data-argument="${escapeHtml(r.id)}" onclick="deleteRule(this.dataset.argument)" class="text-slate-400 hover:text-rose-600 text-xs font-semibold px-1">
+                            ${childId === null ? `<button data-argument="${escapeHtml(r.id)}" onclick="deleteRule(this.dataset.argument)" class="text-slate-400 hover:text-rose-600 text-xs font-semibold px-1">
                                 Xóa
-                            </button>
+                            </button>` : ""}
                         </div>
                     `;
                     listEl.appendChild(card);
                 });
             } catch (e) {
+                if (requestId !== rulesRequestId) return;
                 listEl.innerHTML = `<p class="text-rose-500 text-xs col-span-full">Lỗi tải quy tắc: ${escapeHtml(e.message)}</p>`;
             }
         }
@@ -1230,9 +1247,9 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
             fetchAlerts();
 
             switchParentTab('overview');
-            document.addEventListener("visibilitychange", refreshVisibleUsageStats);
+            document.addEventListener("visibilitychange", refreshVisibleUsage);
             setInterval(() => {
-                refreshVisibleUsageStats();
+                refreshVisibleUsage();
                 if (!document.hidden && ["overview", "curfew"].includes(currentActiveTab)) fetchCurfew();
             }, 10000);
         });

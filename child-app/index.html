@@ -258,7 +258,7 @@
                     <!-- Thời gian còn lại theo mức sử dụng đã ghi nhận -->
                     <div class="flex items-center gap-4 bg-white/10 backdrop-blur-md p-4 rounded-2xl border border-white/20">
                         <div class="text-center">
-                            <div class="text-xs uppercase tracking-wider text-blue-200 font-semibold mb-1">Thời gian còn lại</div>
+                            <div class="text-xs uppercase tracking-wider text-blue-200 font-semibold mb-1">Thời gian dùng máy còn lại</div>
                             <div id="countdown-display" class="text-3xl md:text-4xl font-mono font-extrabold text-amber-300 tracking-wider">
                                 --:--:--
                             </div>
@@ -267,8 +267,8 @@
                             </div>
                         </div>
                         <div class="border-l border-white/20 pl-4 text-xs text-blue-100 space-y-1">
-                            <div>Đã dùng: <span id="summary-used-time" class="font-bold text-white">0 phút</span></div>
-                            <div>Hạn mức: <span id="summary-limit-time" class="font-bold text-white">120 phút</span></div>
+                            <div>Đã dùng: <span id="summary-used-time" class="font-bold text-white">—</span></div>
+                            <div>Hạn mức ngày: <span id="summary-limit-time" class="font-bold text-white">—</span></div>
                         </div>
                     </div>
                 </div>
@@ -277,7 +277,7 @@
                 <div class="mt-6 relative z-10">
                     <div class="flex justify-between text-xs text-blue-100 mb-1">
                         <span>Tiến độ sử dụng hôm nay</span>
-                        <span id="summary-percentage-text">0% (Đã dùng 0/120 phút)</span>
+                        <span id="summary-percentage-text">Đang tải thời gian sử dụng…</span>
                     </div>
                     <div class="w-full bg-white/20 rounded-full h-3 overflow-hidden">
                         <div id="summary-progress-bar" class="bg-emerald-400 h-3 rounded-full transition-all duration-500" style="width: 0%"></div>

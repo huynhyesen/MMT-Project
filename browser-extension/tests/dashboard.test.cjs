@@ -78,6 +78,41 @@ test("the parent dashboard reloads requests and alerts after reconnecting and op
     assert.deepEqual(updates, ["requests", "alerts", "requests", "alerts"]);
 });
 
+test("the parent rule list refreshes the selected child's approved limit and remaining time", async () => {
+    const calls = [];
+    const cards = [];
+    let remaining = "Còn 29 phút 43 giây";
+    const parent = dashboard("parent", async url => {
+        calls.push(url);
+        const applied = url.endsWith("?child_id=1");
+        return { ok: true, json: async () => [{
+            id: applied ? "daily:youtube.com" : "saved-youtube-rule",
+            rule_type: "WEBSITE", target_value: "youtube.com", action: applied ? "ALLOW" : "ASK",
+            time_limit_minutes: applied ? 30 : 60, remaining_formatted: remaining,
+        }] };
+    });
+    parent.context.document.createElement = () => ({});
+    parent.getElementById("rules-list").appendChild = card => cards.push(card.innerHTML);
+    const scope = parent.getElementById("rules-scope");
+    scope.value = "child";
+    parent.run('selectedChildId = 1; switchParentTab("rules");');
+    await new Promise(setImmediate);
+    assert.equal(calls.at(-1), origin + "/rules/?child_id=1");
+    assert.match(cards.at(-1), /Giới hạn: 30 phút · Còn 29 phút 43 giây/);
+    assert.doesNotMatch(cards.at(-1), /deleteRule/);
+
+    remaining = "Còn 29 phút 40 giây";
+    parent.run("refreshVisibleUsage()");
+    await new Promise(setImmediate);
+    assert.match(cards.at(-1), /Còn 29 phút 40 giây/);
+
+    scope.value = "configured";
+    await parent.run("fetchRules()");
+    assert.equal(calls.at(-1), origin + "/rules/");
+    assert.match(cards.at(-1), /Tối đa khi duyệt: 60 phút/);
+    assert.match(cards.at(-1), /deleteRule/);
+});
+
 test("an expired child session hides prior details, closes its socket and prompts for PIN", async () => {
     const child = dashboard("child", async () => ({ ok: false, status: 401 }));
     child.run(`
@@ -191,6 +226,52 @@ test("a visible child dashboard reconnects browser tracking immediately", async 
     child.context.document.hidden = false;
     child.context.document.dispatchEvent(new Event("visibilitychange"));
     assert.deepEqual(actions, ["connect", "usage", "connect", "usage"]);
+});
+
+test("the child's allowed list refreshes exact seconds and ignores an older limit response", async () => {
+    const rule = (limit, used) => ({
+        action: "ALLOW", rule_type: "WEBSITE", target_value: "youtube.com", time_limit_minutes: limit,
+        used_seconds: used, remaining_formatted: "Còn 25 phút", is_expired: false,
+    });
+    const response = data => ({ ok: true, json: async () => [data] });
+    let current = rule(30, 321);
+    let releaseOlder;
+    let delay = false;
+    const child = dashboard("child", async url => {
+        assert.equal(url, origin + "/rules/");
+        if (delay) {
+            delay = false;
+            return new Promise(resolve => { releaseOlder = () => resolve(response(rule(30, 321))); });
+        }
+        return response(current);
+    });
+    child.run(`
+        currentChild = { id: 1 };
+        connectWebTracking = () => {};
+        fetchUsageStats = () => {};
+        switchChildTab("allowed");
+    `);
+    await new Promise(setImmediate);
+    const list = child.getElementById("allowed-list");
+    assert.match(list.innerHTML, /Còn 24 phút 39 giây/);
+    assert.match(list.innerHTML, /Giới hạn: 30 phút/);
+
+    delay = true;
+    const older = child.run("fetchAllowedRules()");
+    current = rule(20, 321);
+    child.run('handleWebSocketMessage({ type: "LIMIT_UPDATED" });');
+    await new Promise(setImmediate);
+    assert.match(list.innerHTML, /Còn 14 phút 39 giây/);
+    releaseOlder();
+    await older;
+    assert.match(list.innerHTML, /Giới hạn: 20 phút/);
+
+    current = rule(20, 325);
+    const event = new Event("web-tracking-usage-synced", { cancelable: true });
+    child.context.window.dispatchEvent(event);
+    await new Promise(setImmediate);
+    assert(event.defaultPrevented);
+    assert.match(list.innerHTML, /Còn 14 phút 35 giây/);
 });
 
 test("the dashboard replaces a stale countdown once browser usage has been saved", async () => {
