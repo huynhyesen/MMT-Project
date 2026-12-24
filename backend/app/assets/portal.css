@@ -9,9 +9,51 @@
     --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-    --color-accent-cyan: #38bdf8;
-    --bg-main: #f8fafc;
-    --shadow-glow: 0 0 25px rgba(56, 189, 248, 0.2);
+    --portal-pink: #f69f98;
+    --portal-peach: #fdd5c8;
+    --portal-cream: #faf2e8;
+    --portal-cyan: #5ee1f1;
+    --portal-paper: #fffcfa;
+    --portal-neutral-tint: #eee1d9;
+    --portal-neutral-fill: #dfcbc1;
+    --portal-ink: #30282c;
+    --portal-muted: #68554f;
+    --portal-border: #e7d5ca;
+
+    --portal-cyan-soft: #e6f9fa;
+    --portal-cyan-tint: #d2f3f5;
+    --portal-cyan-fill: #b9ebef;
+    --portal-cyan-hover: #a4e1e6;
+    --portal-cyan-border: #a4d5d8;
+    --portal-teal: #155963;
+
+    --portal-rose-soft: #fff1ef;
+    --portal-rose-tint: #fbe1df;
+    --portal-rose-fill: #f5c3c5;
+    --portal-rose-hover: #efadb5;
+    --portal-rose-border: #edc6c7;
+    --portal-rose-edge: #ce8793;
+    --portal-rose-ink: #74353f;
+
+    --portal-mint-soft: #edf8f0;
+    --portal-mint-tint: #dcefe3;
+    --portal-mint-fill: #c4e6d3;
+    --portal-mint-hover: #b4dac5;
+    --portal-mint-border: #abd0ba;
+    --portal-mint-ink: #275746;
+
+    --portal-amber-soft: #fff8eb;
+    --portal-amber-tint: #faedcf;
+    --portal-amber-fill: #f3dfb4;
+    --portal-amber-hover: #ead09b;
+    --portal-amber-border: #e2c998;
+    --portal-amber-ink: #725022;
+
+    --portal-peach-soft: #fff0e8;
+    --portal-peach-hover: #f3c2b5;
+    --portal-peach-border: #e6b0a7;
+    --portal-lavender: #e9dff3;
+    --portal-lavender-ink: #5d456f;
 
     --transition-fast: 150ms cubic-bezier(0.4, 0, 0.2, 1);
     --transition-smooth: 250ms cubic-bezier(0.16, 1, 0.3, 1);
@@ -25,7 +67,7 @@ html {
 
 body {
     font-family: var(--font-sans);
-    background-color: var(--bg-main);
+    background-color: #f8fafc;
     color: #1e293b;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
@@ -34,6 +76,181 @@ body {
 
 code, kbd, samp, pre, .font-mono {
     font-family: var(--font-mono) !important;
+}
+
+.portal-dashboard {
+    background-color: var(--portal-cream);
+    color: var(--portal-ink);
+    color-scheme: light;
+}
+
+.portal-icon {
+    display: inline-block;
+    width: 1.15em;
+    height: 1.15em;
+    flex-shrink: 0;
+    vertical-align: -0.17em;
+}
+
+.portal-brand .portal-icon,
+.portal-sidebar button[aria-controls] .portal-icon {
+    width: 1.4em;
+    height: 1.4em;
+}
+
+.portal-dashboard :is(.text-slate-300, .text-slate-400, .text-slate-500, .text-slate-600,
+    .hover\:text-slate-600:hover, .hover\:text-slate-200:hover) {
+    color: var(--portal-muted);
+}
+
+.portal-dashboard :is(.text-white, .text-slate-700, .text-slate-800, .text-slate-900) {
+    color: var(--portal-ink);
+}
+
+.portal-dashboard :is(.bg-white, .bg-slate-50, .bg-slate-50\/50, .hover\:bg-slate-50:hover) {
+    background-color: var(--portal-paper);
+}
+
+.portal-dashboard :is(.bg-slate-100, .hover\:bg-slate-100:hover, .hover\:bg-slate-100\/70:hover) {
+    background-color: var(--portal-cream);
+}
+
+.portal-dashboard :is(.bg-slate-200, .bg-slate-800, .hover\:bg-slate-200:hover) {
+    background-color: var(--portal-neutral-tint);
+}
+
+.portal-dashboard :is(.bg-slate-400, .hover\:bg-slate-900:hover) {
+    background-color: var(--portal-neutral-fill);
+}
+
+.portal-dashboard :is(.border-slate-100, .border-slate-200, .border-slate-200\/50, .border-slate-300) {
+    border-color: var(--portal-border);
+}
+
+/* Các lớp màu dùng trong HTML, JavaScript và dữ liệu phân loại từ Backend. */
+.portal-dashboard :is(.bg-blue-50, .bg-blue-50\/60, .hover\:bg-blue-50:hover) {
+    background-color: var(--portal-cyan-soft);
+}
+.portal-dashboard :is(.bg-blue-100, .hover\:bg-blue-100:hover) {
+    background-color: var(--portal-cyan-tint);
+}
+.portal-dashboard .bg-blue-600 {
+    background-color: var(--portal-cyan-fill);
+    color: var(--portal-teal);
+}
+.portal-dashboard .hover\:bg-blue-700:hover {
+    background-color: var(--portal-cyan-hover);
+}
+.portal-dashboard :is(.text-blue-600, .text-blue-700, .text-blue-800, .text-blue-900,
+    .hover\:text-blue-600:hover, .hover\:text-blue-700:hover, .hover\:text-blue-800:hover) {
+    color: var(--portal-teal);
+}
+.portal-dashboard :is(.border-blue-200, .border-blue-300, .hover\:border-blue-200:hover, .hover\:border-blue-300:hover) {
+    border-color: var(--portal-cyan-border);
+}
+.portal-dashboard :is(.border-blue-500, .border-blue-600) {
+    border-color: var(--portal-teal);
+}
+
+.portal-dashboard :is(.bg-indigo-50, .hover\:bg-indigo-50:hover) {
+    background-color: var(--portal-peach-soft);
+}
+.portal-dashboard :is(.bg-indigo-100, .bg-indigo-600) {
+    background-color: var(--portal-peach);
+    color: var(--portal-rose-ink);
+}
+.portal-dashboard .hover\:bg-indigo-700:hover {
+    background-color: var(--portal-peach-hover);
+}
+.portal-dashboard :is(.text-indigo-400, .text-indigo-500, .text-indigo-600, .text-indigo-700,
+    .text-indigo-800, .text-indigo-900, .hover\:text-indigo-700:hover) {
+    color: var(--portal-rose-ink);
+}
+.portal-dashboard :is(.border-indigo-200, .hover\:border-indigo-200:hover) {
+    border-color: var(--portal-peach-border);
+}
+.portal-dashboard .bg-purple-600 {
+    background-color: var(--portal-lavender);
+    color: var(--portal-lavender-ink);
+}
+
+.portal-dashboard :is(.bg-emerald-50, .bg-emerald-50\/60) {
+    background-color: var(--portal-mint-soft);
+}
+.portal-dashboard :is(.bg-emerald-100, .hover\:bg-emerald-100:hover) {
+    background-color: var(--portal-mint-tint);
+}
+.portal-dashboard :is(.bg-emerald-400, .bg-emerald-500, .bg-emerald-600) {
+    background-color: var(--portal-mint-fill);
+    color: var(--portal-mint-ink);
+}
+.portal-dashboard .hover\:bg-emerald-700:hover {
+    background-color: var(--portal-mint-hover);
+}
+.portal-dashboard :is(.text-emerald-600, .text-emerald-700, .text-emerald-800, .text-emerald-900) {
+    color: var(--portal-mint-ink);
+}
+.portal-dashboard :is(.border-emerald-200, .border-emerald-300, .border-emerald-600) {
+    border-color: var(--portal-mint-border);
+}
+
+.portal-dashboard :is(.bg-amber-50, .bg-amber-50\/60) {
+    background-color: var(--portal-amber-soft);
+}
+.portal-dashboard :is(.bg-amber-100, .bg-amber-200, .hover\:bg-amber-100:hover) {
+    background-color: var(--portal-amber-tint);
+}
+.portal-dashboard :is(.bg-amber-400, .bg-amber-500, .bg-amber-600) {
+    background-color: var(--portal-amber-fill);
+    color: var(--portal-amber-ink);
+}
+.portal-dashboard :is(.hover\:bg-amber-300, .hover\:bg-amber-700):hover {
+    background-color: var(--portal-amber-hover);
+}
+.portal-dashboard :is(.text-amber-600, .text-amber-700, .text-amber-800, .text-amber-900) {
+    color: var(--portal-amber-ink);
+}
+.portal-dashboard :is(.border-amber-200, .border-amber-300) {
+    border-color: var(--portal-amber-border);
+}
+
+.portal-dashboard :is(.bg-red-50, .bg-rose-50, .bg-rose-50\/40, .bg-rose-50\/60, .bg-rose-50\/70) {
+    background-color: var(--portal-rose-soft);
+}
+.portal-dashboard :is(.bg-red-100, .bg-rose-100, .bg-rose-200) {
+    background-color: var(--portal-rose-tint);
+}
+.portal-dashboard :is(.bg-red-600, .bg-rose-400, .bg-rose-500, .bg-rose-600) {
+    background-color: var(--portal-rose-fill);
+    color: var(--portal-rose-ink);
+}
+.portal-dashboard :is(.hover\:bg-red-700, .hover\:bg-rose-300, .hover\:bg-rose-700):hover {
+    background-color: var(--portal-rose-hover);
+}
+.portal-dashboard :is(.text-red-600, .text-red-700, .text-red-900,
+    .text-rose-500, .text-rose-600, .text-rose-700, .text-rose-800, .text-rose-900,
+    .hover\:text-rose-600:hover, .hover\:text-rose-800:hover) {
+    color: var(--portal-rose-ink);
+}
+.portal-dashboard :is(.border-red-200, .border-rose-200) {
+    border-color: var(--portal-rose-border);
+}
+.portal-dashboard :is(.border-rose-300, .border-rose-400, .border-rose-500) {
+    border-color: var(--portal-rose-edge);
+}
+
+.portal-dashboard :is(.focus\:ring-blue-500, .focus\:ring-indigo-500, .focus\:ring-emerald-500):focus {
+    --tw-ring-color: var(--portal-teal);
+}
+
+#ws-badge :is(.bg-emerald-400, .bg-emerald-500) {
+    box-shadow: inset 0 0 0 1px var(--portal-mint-ink);
+}
+#ws-badge :is(.bg-rose-400, .bg-rose-500) {
+    box-shadow: inset 0 0 0 1px var(--portal-rose-ink);
+}
+#ws-badge :is(.bg-amber-400, .bg-amber-500) {
+    box-shadow: inset 0 0 0 1px var(--portal-amber-ink);
 }
 
 /* --- 3. THANH CUỘN HIỆN ĐẠI (CUSTOM SCROLLBAR) --- */
@@ -47,25 +264,39 @@ code, kbd, samp, pre, .font-mono {
 }
 
 ::-webkit-scrollbar-thumb {
-    background: #cbd5e1;
+    background: var(--portal-neutral-fill);
     border-radius: 9999px;
     transition: background var(--transition-fast);
 }
 
 ::-webkit-scrollbar-thumb:hover {
-    background: #94a3b8;
-}
-
-/* Scrollbar cho Sidebar nền tối */
-aside::-webkit-scrollbar-thumb {
-    background: #334155;
-}
-
-aside::-webkit-scrollbar-thumb:hover {
-    background: #475569;
+    background: #c7afa3;
 }
 
 /* --- 4. THANH ĐIỀU HƯỚNG BÊN TRÁI (SIDEBAR NAV) --- */
+.portal-sidebar {
+    background: linear-gradient(160deg, var(--portal-peach), var(--portal-cream) 75%);
+    border-color: var(--portal-border);
+    color: var(--portal-ink);
+}
+
+.portal-brand {
+    background-color: var(--portal-pink);
+}
+
+[data-dashboard="child"] .portal-brand {
+    background-color: var(--portal-cyan);
+}
+
+.portal-profile {
+    background-color: var(--portal-paper);
+    border-color: var(--portal-border);
+}
+
+.portal-profile:hover {
+    border-color: var(--portal-teal);
+}
+
 .nav-item {
     position: relative;
     font-weight: 500;
@@ -75,8 +306,7 @@ aside::-webkit-scrollbar-thumb:hover {
 
 .nav-item:hover {
     transform: translateX(3px);
-    background-color: rgba(30, 41, 59, 0.7);
-    color: #ffffff;
+    background-color: rgb(255 255 255 / 65%);
 }
 
 .nav-item:active {
@@ -84,15 +314,15 @@ aside::-webkit-scrollbar-thumb:hover {
 }
 
 .nav-item.active {
-    background: linear-gradient(90deg, rgba(30, 41, 59, 0.95) 0%, rgba(15, 23, 42, 0.8) 100%) !important;
-    color: var(--color-accent-cyan) !important;
-    border-left: 4px solid var(--color-accent-cyan) !important;
-    font-weight: 700 !important;
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), var(--shadow-glow);
+    background-color: var(--portal-cyan-fill);
+    color: var(--portal-ink);
+    border-left-color: var(--portal-teal);
+    font-weight: 700;
 }
 
-.nav-item.active span:first-child {
-    filter: drop-shadow(0 0 8px rgba(56, 189, 248, 0.5));
+.nav-item:focus-visible {
+    outline: 2px solid var(--portal-teal);
+    outline-offset: 2px;
 }
 
 /* --- 6. NÚT BẤM & TƯƠNG TÁC (BUTTONS & MICRO-INTERACTIONS) --- */
@@ -123,22 +353,56 @@ input[type="password"]:focus,
 input[type="time"]:focus,
 select:focus,
 textarea:focus {
-    border-color: #3b82f6 !important;
-    box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.15) !important;
+    border-color: var(--portal-teal) !important;
+    box-shadow: 0 0 0 3px rgb(94 225 241 / 45%) !important;
     outline: none !important;
 }
 
 /* --- 8. ĐỒNG HỒ ĐẾM NGƯỢC (DIGITAL COUNTDOWN DISPLAY) --- */
+.portal-countdown {
+    background: linear-gradient(115deg, var(--portal-pink), var(--portal-peach));
+    color: var(--portal-ink);
+}
+
+.portal-countdown-panel {
+    background-color: var(--portal-cream);
+    border-color: var(--portal-border);
+}
+
+.portal-curfew {
+    background: linear-gradient(115deg, var(--portal-lavender), var(--portal-cream));
+    border-color: var(--portal-peach-border);
+    color: var(--portal-ink);
+}
+
+.portal-overlay,
+.portal-dashboard dialog::backdrop {
+    background-color: rgb(231 213 202 / 80%);
+}
+
 #countdown-display {
     font-family: var(--font-mono);
     letter-spacing: 0.08em;
-    text-shadow: 0 2px 10px rgba(245, 158, 11, 0.35);
 }
 
 /* --- 9. THANH TIẾN TRÌNH & HIỆU ỨNG TỎA SÁNG (PROGRESS BAR & SHIMMER) --- */
+.portal-progress-track {
+    background-color: var(--portal-cream);
+    box-shadow: inset 0 0 0 1px rgb(104 85 79 / 32%);
+}
+
+#summary-progress-bar.bg-emerald-400 {
+    background-color: var(--portal-cyan-fill);
+    --portal-progress-edge: var(--portal-teal);
+}
+
+#summary-progress-bar.bg-amber-400 { --portal-progress-edge: var(--portal-amber-ink); }
+#summary-progress-bar.bg-rose-400 { --portal-progress-edge: var(--portal-rose-ink); }
+
 #summary-progress-bar {
     position: relative;
     overflow: hidden;
+    box-shadow: inset 0 0 0 1px var(--portal-progress-edge, var(--portal-teal));
 }
 
 #summary-progress-bar::after {
@@ -163,7 +427,7 @@ table tbody tr {
 }
 
 table tbody tr:hover {
-    background-color: #f8fafc;
+    background-color: var(--portal-paper);
 }
 
 /* --- 12. THÔNG BÁO TOAST & ANIMATIONS --- */
@@ -214,8 +478,7 @@ table tbody tr:hover {
         border-bottom: 2px solid transparent;
     }
     .nav-item.active {
-        border-left: none !important;
-        border-bottom: 3px solid var(--color-accent-cyan) !important;
+        border-bottom-color: var(--portal-teal);
     }
     #countdown-display {
         font-size: 2.25rem;

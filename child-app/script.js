@@ -36,11 +36,11 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
             if (!btn || !icon || !text) return;
 
             if (soundEnabled) {
-                icon.textContent = "🔔";
+                icon.innerHTML = dashboardIcon("bell");
                 text.textContent = "Chuông: Bật";
                 btn.className = "px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition flex items-center gap-1.5 bg-blue-50 border-blue-200 text-blue-700 hover:bg-blue-100";
             } else {
-                icon.textContent = "🔕";
+                icon.innerHTML = dashboardIcon("bell-off");
                 text.textContent = "Chuông: Tắt";
                 btn.className = "px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition flex items-center gap-1.5 bg-slate-50 border-slate-200 text-slate-500 hover:bg-slate-100";
             }
@@ -127,11 +127,11 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
 
         // Tab meta information
         const tabMeta = {
-            overview: { title: "Tổng Quan & Đếm Ngược", desc: "Tự giác cân đối giữa Học tập 📚 và Giải trí 🎮" },
-            allowed: { title: "Web & App Được Phép", desc: "Danh sách website và ứng dụng con được phép sử dụng tự do" },
-            stats: { title: "Thống Kê Chi Tiết Thời Gian", desc: "Biểu đồ phân loại theo Học tập, Giải trí và Mạng xã hội" },
-            request: { title: "Gửi Yêu Cầu Xin Phép", desc: "Xin thêm giờ sử dụng hoặc xin mở web/ứng dụng mới" },
-            history: { title: "Hộp Thư & Lịch Sử", desc: "Theo dõi phản hồi và dặn dò từ cha mẹ" }
+            overview: { icon: "house", title: "Tổng Quan & Đếm Ngược", desc: "Tự giác cân đối giữa Học tập và Giải trí" },
+            allowed: { icon: "circle-check", title: "Web & App Được Phép", desc: "Danh sách website và ứng dụng con được phép sử dụng tự do" },
+            stats: { icon: "chart-column", title: "Thống Kê Chi Tiết Thời Gian", desc: "Biểu đồ phân loại theo Học tập, Giải trí và Mạng xã hội" },
+            request: { icon: "mail", title: "Gửi Yêu Cầu Xin Phép", desc: "Xin thêm giờ sử dụng hoặc xin mở web/ứng dụng mới" },
+            history: { icon: "clipboard-list", title: "Hộp Thư & Lịch Sử", desc: "Theo dõi phản hồi và dặn dò từ cha mẹ" }
         };
 
         // --- CHUYỂN ĐỔI TAB SIDEBAR ---
@@ -145,8 +145,9 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
             if (activeBtn) activeBtn.classList.add('active');
 
             if (tabMeta[tabName]) {
-                document.getElementById('current-tab-title').textContent = tabMeta[tabName].title;
-                document.getElementById('current-tab-desc').textContent = tabMeta[tabName].desc;
+                const { icon, title, desc } = tabMeta[tabName];
+                setDashboardIconLabel(document.getElementById('current-tab-title'), icon, title);
+                document.getElementById('current-tab-desc').textContent = desc;
             }
 
             const mobileNav = document.getElementById('sidebar-nav');
@@ -330,7 +331,7 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
             toast.className = `toast p-3 rounded-xl text-xs font-semibold shadow-md flex items-center justify-between ${colorClasses[color] || colorClasses.blue}`;
             toast.innerHTML = `
                 <span>${escapeHtml(message)}</span>
-                <button onclick="this.parentElement.remove()" class="ml-2 font-bold opacity-80 hover:opacity-100">&times;</button>
+                <button onclick="this.parentElement.remove()" class="ml-2 font-bold opacity-80 hover:opacity-100" aria-label="Đóng thông báo">${dashboardIcon("x")}</button>
             `;
             container.appendChild(toast);
             setTimeout(() => {
@@ -519,7 +520,7 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
 
                 container.innerHTML = allowed.map(r => {
                     const isWeb = r.rule_type === "WEBSITE";
-                    const icon = isWeb ? "🌐" : "💻";
+                    const icon = isWeb ? "globe" : "monitor";
                     const usedSeconds = r.used_seconds ?? (r.used_minutes || 0) * 60;
                     const hasLimit = r.time_limit_minutes > 0;
                     const remainingSeconds = Math.max(0, r.time_limit_minutes * 60 - usedSeconds);
@@ -532,7 +533,7 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
                         <div class="p-3.5 bg-slate-50 border border-slate-200 rounded-2xl flex items-center justify-between gap-2 hover:bg-slate-100/70 transition">
                             <div class="flex min-w-0 items-center gap-3">
                                 <div class="w-10 h-10 shrink-0 rounded-xl bg-white border border-slate-200 flex items-center justify-center text-lg shadow-xs">
-                                    ${icon}
+                                    ${dashboardIcon(icon)}
                                 </div>
                                 <div>
                                     <div class="font-bold text-xs text-slate-800 flex flex-wrap items-center gap-1.5">
@@ -988,7 +989,7 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
             }
 
             const dataValues = hasUsage ? categories.map(category => category.seconds) : [1];
-            const bgColors = hasUsage ? categories.map(category => category.color) : ["#e2e8f0"];
+            const bgColors = hasUsage ? categories.map(category => category.color) : [dashboardChartTheme.empty];
             const labels = hasUsage ? categories.map(category => category.label) : ["Chưa dùng"];
 
             if (childChart) {
@@ -1005,7 +1006,7 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
                             data: dataValues,
                             backgroundColor: bgColors,
                             borderWidth: 2,
-                            borderColor: '#ffffff',
+                            borderColor: dashboardChartTheme.divider,
                             hoverOffset: 3
                         }]
                     },
@@ -1016,6 +1017,7 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
                         plugins: {
                             legend: { display: false },
                             tooltip: {
+                                ...dashboardChartTheme.tooltip,
                                 callbacks: {
                                     label: function(context) {
                                         if (context.label === "Chưa dùng") return "Chưa dùng";
@@ -1045,8 +1047,8 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
             if (countdownSeconds === 0 && !countdownWakeupHour && !machineLocked) {
                 displayEl.textContent = "00:00:00";
                 if (statusEl) {
-                    statusEl.className = "mt-1 text-xs font-semibold px-2.5 py-0.5 rounded-full inline-block bg-rose-500 text-white animate-pulse";
-                    statusEl.textContent = "🔴 Đã hết thời gian!";
+                    statusEl.className = "mt-1 text-xs font-semibold px-2.5 py-0.5 rounded-full inline-block bg-rose-100 text-rose-900 animate-pulse";
+                    setDashboardIconLabel(statusEl, "circle-x", "Đã hết thời gian!");
                 }
                 if (alertExp && alertExp.classList.contains("hidden")) {
                     alertExp.classList.remove("hidden");
@@ -1074,15 +1076,16 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
 
             if (statusEl) {
                 if (countdownWakeupHour || machineLocked) {
-                    statusEl.textContent = countdownWakeupHour ? `🌙 Giới nghiêm (Mở lại lúc ${countdownWakeupHour})` : "🔒 Máy đang tạm khóa";
-                    statusEl.className = "mt-1 text-xs font-semibold px-2.5 py-0.5 rounded-full inline-block bg-indigo-900/60 text-amber-300 border border-amber-300/40";
+                    setDashboardIconLabel(statusEl, countdownWakeupHour ? "moon" : "lock",
+                        countdownWakeupHour ? `Giới nghiêm (Mở lại lúc ${countdownWakeupHour})` : "Máy đang tạm khóa");
+                    statusEl.className = "mt-1 text-xs font-semibold px-2.5 py-0.5 rounded-full inline-block bg-indigo-100 text-indigo-900 border border-indigo-200";
                 } else if (dashboardUsage && document.hasFocus() && sampleAge >= COUNTDOWN_SAMPLE_MS
                     && performance.now() - dashboardInputAt >= DASHBOARD_IDLE_MS) {
                     statusEl.textContent = "Tạm dừng vì chưa có thao tác";
-                    statusEl.className = "mt-1 text-xs font-semibold px-2.5 py-0.5 rounded-full inline-block bg-white/20 text-white";
+                    statusEl.className = "mt-1 text-xs font-semibold px-2.5 py-0.5 rounded-full inline-block bg-slate-200 text-slate-700";
                 } else if (countdownSeconds <= 5 * 60) {
-                    statusEl.className = "mt-1 text-xs font-semibold px-2.5 py-0.5 rounded-full inline-block bg-rose-500/30 text-rose-200 animate-pulse";
-                    statusEl.textContent = "⚠️ Sắp hết giờ (Còn dưới 5 phút!)";
+                    statusEl.className = "mt-1 text-xs font-semibold px-2.5 py-0.5 rounded-full inline-block bg-rose-100 text-rose-900 animate-pulse";
+                    setDashboardIconLabel(statusEl, "siren", "Sắp hết giờ (Còn dưới 5 phút!)");
                     if (!alert5Shown) {
                         document.getElementById("graceful-alert-5m").classList.remove("hidden");
                         alert5Shown = true;
@@ -1090,8 +1093,8 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
                         showDesktopNotification("⚠️ Sắp hết giờ!", "Chỉ còn dưới 5 phút, con hãy lưu bài lại nhé!");
                     }
                 } else if (countdownSeconds <= 15 * 60) {
-                    statusEl.className = "mt-1 text-xs font-semibold px-2.5 py-0.5 rounded-full inline-block bg-amber-500/30 text-amber-200";
-                    statusEl.textContent = "🟡 Chuẩn bị hết giờ (Còn dưới 15 phút)";
+                    statusEl.className = "mt-1 text-xs font-semibold px-2.5 py-0.5 rounded-full inline-block bg-amber-100 text-amber-900";
+                    setDashboardIconLabel(statusEl, "hourglass", "Chuẩn bị hết giờ (Còn dưới 15 phút)");
                     if (!alert15Shown) {
                         document.getElementById("graceful-alert-15m").classList.remove("hidden");
                         alert15Shown = true;
@@ -1099,8 +1102,8 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
                         showDesktopNotification("🟡 Chuẩn bị hết giờ", "Thời gian dùng máy tính hôm nay chỉ còn dưới 15 phút!");
                     }
                 } else {
-                    statusEl.className = "mt-1 text-xs font-semibold px-2.5 py-0.5 rounded-full inline-block bg-emerald-500/30 text-emerald-200";
-                    statusEl.textContent = "🟢 Thời gian an toàn";
+                    statusEl.className = "mt-1 text-xs font-semibold px-2.5 py-0.5 rounded-full inline-block bg-emerald-100 text-emerald-800";
+                    setDashboardIconLabel(statusEl, "circle-check", "Thời gian an toàn");
                 }
             }
         }
@@ -1210,7 +1213,7 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
                 tbody.innerHTML = data.items.map(item => `
                     <tr class="hover:bg-slate-50">
                         <td class="py-2.5 font-semibold text-slate-800 flex items-center gap-2">
-                            <span>${item.icon || '📱'}</span>
+                            <span>${dashboardIcon(item.rule_type === "WEBSITE" ? "globe" : "monitor")}</span>
                             <span>${escapeHtml(item.app_name)}</span>
                         </td>
                         <td class="py-2.5">
@@ -1258,13 +1261,13 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
                 container.innerHTML = requests.map(r => {
                     let statusBadge = "";
                     if (r.status === "APPROVED") {
-                        statusBadge = `<span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">✅ ĐÃ ĐỒNG Ý</span>`;
+                        statusBadge = `<span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">${dashboardIcon("circle-check")} ĐÃ ĐỒNG Ý</span>`;
                     } else if (r.status === "EXPIRED") {
                         statusBadge = '<span class="text-xs text-slate-500">Đã hết hạn</span>';
                     } else if (r.status === "REJECTED") {
-                        statusBadge = `<span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800">❌ CHƯA ĐỒNG Ý</span>`;
+                        statusBadge = `<span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800">${dashboardIcon("circle-x")} CHƯA ĐỒNG Ý</span>`;
                     } else {
-                        statusBadge = `<span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">⏳ ĐANG CHỜ PHẢN HỒI</span>`;
+                        statusBadge = `<span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">${dashboardIcon("hourglass")} ĐANG CHỜ PHẢN HỒI</span>`;
                     }
 
                     return `
@@ -1278,7 +1281,7 @@ const WS_BASE = API_BASE.replace(/^http/, "ws");
                             </div>
                             ${r.parent_feedback ? `
                                 <div class="mt-1 pt-1.5 border-t border-slate-200 text-[11px] font-semibold text-indigo-700 flex items-center gap-1">
-                                    <span>💬 Cha Mẹ dặn:</span>
+                                    <span>${dashboardIcon("message-circle")} Cha Mẹ dặn:</span>
                                     <span>"${escapeHtml(r.parent_feedback)}"</span>
                                 </div>
                             ` : ''}

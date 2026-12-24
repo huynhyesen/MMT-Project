@@ -26,11 +26,11 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
             if (!btn || !icon || !text) return;
 
             if (soundEnabled) {
-                icon.textContent = "🔔";
+                icon.innerHTML = dashboardIcon("bell");
                 text.textContent = "Chuông: Bật";
                 btn.className = "px-3 py-1.5 rounded-xl text-xs font-semibold border transition flex items-center gap-1.5 bg-blue-50 border-blue-200 text-blue-700 hover:bg-blue-100";
             } else {
-                icon.textContent = "🔕";
+                icon.innerHTML = dashboardIcon("bell-off");
                 text.textContent = "Chuông: Tắt";
                 btn.className = "px-3 py-1.5 rounded-xl text-xs font-semibold border transition flex items-center gap-1.5 bg-slate-50 border-slate-200 text-slate-500 hover:bg-slate-100";
             }
@@ -105,15 +105,15 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
         }
 
         const tabMeta = {
-            'overview': { title: '🏠 Tổng Quan Điều Khiển', desc: 'Trang chủ quản trị & theo dõi hoạt động của con' },
-            'children': { title: '👨‍👩‍👧‍👦 Hồ Sơ Con Cái', desc: 'Tạo tài khoản riêng cho từng bé, cài mã PIN và chuyển đổi tài khoản sử dụng' },
-            'control': { title: '⚡ Điều Khiển Khẩn Cấp', desc: 'Khóa / Mở máy tính từ xa và gửi lời nhắn trực tiếp tức thì' },
-            'requests': { title: '📩 Yêu Cầu Xin Phép', desc: 'Phê duyệt hoặc từ chối khi con xin phép mở Web / Ứng dụng mới hoặc xin thêm giờ' },
-            'stats': { title: '📊 Thống Kê & Giới Hạn', desc: 'Thống kê web và ứng dụng theo nhóm sử dụng' },
-            'rules': { title: '🛡️ Quản Lý Quy Tắc Web / App', desc: 'Danh sách các trang web / phần mềm đang được Cho phép hoặc Chặn' },
-            'curfew': { title: '🌙 Khung Giờ Giới Nghiêm', desc: 'Tự động vô hiệu hóa máy ban đêm và mở lại vào sáng hôm sau' },
-            'alerts': { title: '🚨 Cảnh báo & Lọc nội dung', desc: 'Xem các lần truy cập tên miền 18+ và các cảnh báo từ Agent' },
-            'reset': { title: '🔄 Cài Đặt & Đặt Lại Hệ Thống', desc: 'Đặt lại thời gian về 0, làm sạch hộp thư hoặc khôi phục cài đặt gốc' }
+            'overview': { icon: "house", title: 'Tổng Quan Điều Khiển', desc: 'Trang chủ quản trị & theo dõi hoạt động của con' },
+            'children': { icon: "users-round", title: 'Hồ Sơ Con Cái', desc: 'Tạo tài khoản riêng cho từng bé, cài mã PIN và chuyển đổi tài khoản sử dụng' },
+            'control': { icon: "zap", title: 'Điều Khiển Khẩn Cấp', desc: 'Khóa / Mở máy tính từ xa và gửi lời nhắn trực tiếp tức thì' },
+            'requests': { icon: "mail", title: 'Yêu Cầu Xin Phép', desc: 'Phê duyệt hoặc từ chối khi con xin phép mở Web / Ứng dụng mới hoặc xin thêm giờ' },
+            'stats': { icon: "chart-column", title: 'Thống Kê & Giới Hạn', desc: 'Thống kê web và ứng dụng theo nhóm sử dụng' },
+            'rules': { icon: "shield-check", title: 'Quản Lý Quy Tắc Web / App', desc: 'Danh sách các trang web / phần mềm đang được Cho phép hoặc Chặn' },
+            'curfew': { icon: "moon", title: 'Khung Giờ Giới Nghiêm', desc: 'Tự động vô hiệu hóa máy ban đêm và mở lại vào sáng hôm sau' },
+            'alerts': { icon: "siren", title: 'Cảnh báo & Lọc nội dung', desc: 'Xem các lần truy cập tên miền 18+ và các cảnh báo từ Agent' },
+            'reset': { icon: "settings", title: 'Cài Đặt & Đặt Lại Hệ Thống', desc: 'Đặt lại thời gian về 0, làm sạch hộp thư hoặc khôi phục cài đặt gốc' }
         };
 
         function switchParentTab(tabName) {
@@ -128,8 +128,9 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
             if (activeBtn) activeBtn.classList.add('active');
 
             if (tabMeta[tabName]) {
-                document.getElementById('current-tab-title').innerHTML = tabMeta[tabName].title;
-                document.getElementById('current-tab-desc').textContent = tabMeta[tabName].desc;
+                const { icon, title, desc } = tabMeta[tabName];
+                setDashboardIconLabel(document.getElementById('current-tab-title'), icon, title);
+                document.getElementById('current-tab-desc').textContent = desc;
             }
 
             const mobileNav = document.getElementById('sidebar-nav');
@@ -162,8 +163,8 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
                 ws = new WebSocket(WS_URL);
 
                 ws.onopen = () => {
-                    wsBadge.className = "inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-900/60 text-emerald-300 border border-emerald-500/40";
-                    wsBadge.innerHTML = `<span class="w-1.5 h-1.5 mr-1 rounded-full bg-emerald-400"></span>Đã kết nối 🟢`;
+                    wsBadge.className = "inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200";
+                    wsBadge.innerHTML = `<span class="w-1.5 h-1.5 mr-1 rounded-full bg-emerald-400"></span>Đã kết nối`;
                     showServerNotice(false);
                     fetchRequests();
                     fetchAlerts();
@@ -193,7 +194,7 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
                             playNotificationSound('alert');
                             showDesktopNotification("🚨 Cảnh báo từ máy con!", `Con vừa cố mở: "${data.app_name}"`);
                             const banner = document.getElementById("alert-banner");
-                            document.getElementById("alert-title").innerText = `⚠️ Cảnh báo: Con vừa cố mở "${data.app_name}"!`;
+                            document.getElementById("alert-title").textContent = `Cảnh báo: Con vừa cố mở "${data.app_name}"!`;
                             document.getElementById("alert-desc").innerText = data.message || "Ứng dụng chưa được phép và đã bị chặn lại.";
                             banner.classList.remove("hidden");
                             showToast(`⚠️ Con vừa cố mở web/app lạ chưa xin phép: "${data.app_name}"`, "danger");
@@ -243,7 +244,7 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
                 };
 
                 ws.onclose = () => {
-                    wsBadge.className = "inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-rose-900/60 text-rose-300 border border-rose-500/40";
+                    wsBadge.className = "inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-rose-100 text-rose-800 border border-rose-200";
                     wsBadge.innerHTML = `<span class="w-1.5 h-1.5 mr-1 rounded-full bg-rose-400 animate-pulse"></span>Mất kết nối`;
                     showServerNotice(true);
                     setTimeout(initWebSocket, 3000);
@@ -267,7 +268,10 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
             if (type === "danger") bg = "bg-rose-600";
 
             toast.className = `toast ${bg} text-white px-4 py-3 rounded-xl shadow-lg flex justify-between items-center text-xs md:text-sm`;
-            toast.innerHTML = `<span>${escapeHtml(message)}</span><button onclick="this.parentElement.remove()" class="text-white hover:text-slate-200 ml-4 font-bold text-base">&times;</button>`;
+            toast.innerHTML = `
+                <span>${escapeHtml(message)}</span>
+                <button onclick="this.parentElement.remove()" class="text-white hover:text-slate-200 ml-4 font-bold text-base" aria-label="Đóng thông báo">${dashboardIcon("x")}</button>
+            `;
             container.appendChild(toast);
             setTimeout(() => toast.remove(), 8000);
         }
@@ -338,17 +342,17 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
 
                     let statusBadge = "";
                     if (req.status === "PENDING") {
-                        statusBadge = `<span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">🟡 Đang chờ duyệt</span>`;
+                        statusBadge = `<span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">${dashboardIcon("hourglass")} Đang chờ duyệt</span>`;
                     } else if (req.status === "APPROVED") {
-                        statusBadge = `<span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">🟢 Đã cho phép</span>`;
+                        statusBadge = `<span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">${dashboardIcon("circle-check")} Đã cho phép</span>`;
                     } else {
-                        statusBadge = `<span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-100 text-rose-800">🔴 Đã từ chối</span>`;
+                        statusBadge = `<span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-100 text-rose-800">${dashboardIcon("circle-x")} Đã từ chối</span>`;
                     }
 
-                    let typeLabel = "📩 Yêu cầu";
-                    if (req.request_type.includes("TIME")) typeLabel = "⏳ Xin thêm giờ";
-                    else if (req.request_type.includes("WEB")) typeLabel = "🌐 Xin phép mở Website";
-                    else if (req.request_type.includes("APP")) typeLabel = "📱 Xin phép mở Phần mềm";
+                    let typeLabel = `${dashboardIcon("mail")} Yêu cầu`;
+                    if (req.request_type.includes("TIME")) typeLabel = `${dashboardIcon("hourglass")} Xin thêm giờ`;
+                    else if (req.request_type.includes("WEB")) typeLabel = `${dashboardIcon("globe")} Xin phép mở Website`;
+                    else if (req.request_type.includes("APP")) typeLabel = `${dashboardIcon("monitor")} Xin phép mở Phần mềm`;
 
                     let actionHtml = "";
                     if (req.status === "PENDING") {
@@ -358,10 +362,10 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
                                     <input type="text" id="feedback-${req.id}" placeholder="Lời dặn dò cho con..." class="flex-1 text-xs border border-slate-300 rounded-lg px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-blue-500">
                                     <div class="flex gap-2">
                                         <button onclick="handleDecision(${req.id}, 'APPROVED')" class="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold px-3 py-1.5 rounded-lg text-xs shadow-sm transition">
-                                            ✅ Cho phép
+                                            ${dashboardIcon("check")} Cho phép
                                         </button>
                                         <button onclick="handleDecision(${req.id}, 'REJECTED')" class="bg-rose-600 hover:bg-rose-700 text-white font-semibold px-3 py-1.5 rounded-lg text-xs shadow-sm transition">
-                                            ❌ Từ chối
+                                            ${dashboardIcon("x")} Từ chối
                                         </button>
                                     </div>
                                 </div>
@@ -437,7 +441,7 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
             }
 
             const dataValues = hasUsage ? categories.map(category => category.seconds) : [1];
-            const bgColors = hasUsage ? categories.map(category => category.color) : ["#e2e8f0"];
+            const bgColors = hasUsage ? categories.map(category => category.color) : [dashboardChartTheme.empty];
             const labels = hasUsage ? categories.map(category => category.label) : ["Chưa dùng"];
 
             if (parentChart) {
@@ -454,7 +458,7 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
                             data: dataValues,
                             backgroundColor: bgColors,
                             borderWidth: 2,
-                            borderColor: '#ffffff',
+                            borderColor: dashboardChartTheme.divider,
                             hoverOffset: 4
                         }]
                     },
@@ -465,6 +469,7 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
                         plugins: {
                             legend: { display: false },
                             tooltip: {
+                                ...dashboardChartTheme.tooltip,
                                 callbacks: {
                                     label: function(context) {
                                         if (context.label === "Chưa dùng") return "Chưa có dữ liệu";
@@ -558,7 +563,7 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
                 row.innerHTML = `
                     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                         <div class="flex items-center gap-2">
-                            <span class="text-lg">${item.icon}</span>
+                            <span class="text-lg">${dashboardIcon(item.rule_type === "WEBSITE" ? "globe" : "monitor")}</span>
                             <span class="font-bold text-slate-800 text-xs md:text-sm">${escapeHtml(item.app_name)}</span>
                             <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full border ${item.badge_color}">${item.category}</span>
                         </div>
@@ -682,12 +687,16 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
                 active ? "bg-rose-100 text-rose-800 border-rose-300 animate-pulse"
                     : "bg-emerald-100 text-emerald-800 border-emerald-300"
             );
-            badge.textContent = disabled ? "Giờ giới nghiêm đang tắt"
-                : active ? "🌙 Đang trong giờ giới nghiêm" : "🟢 Ngoài giờ giới nghiêm";
+            const statusIcon = active ? "moon" : "circle-check";
+            setDashboardIconLabel(badge, statusIcon, disabled ? "Giờ giới nghiêm đang tắt"
+                : active ? "Đang trong giờ giới nghiêm" : "Ngoài giờ giới nghiêm");
             overviewCurfewStatus.className = active ? "text-[10px] text-rose-600 font-bold animate-pulse"
                 : "text-[10px] text-emerald-600 font-semibold";
-            overviewCurfewStatus.textContent = disabled ? ""
-                : active ? "🌙 Đang giới nghiêm" : "🟢 Bình thường";
+            if (disabled) {
+                overviewCurfewStatus.textContent = "";
+            } else {
+                setDashboardIconLabel(overviewCurfewStatus, statusIcon, active ? "Đang giới nghiêm" : "Bình thường");
+            }
         }
 
         async function fetchCurfew(replaceForm = false) {
@@ -948,7 +957,7 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
                     const timeStr = new Date(a.timestamp.endsWith("Z") || /[+-][0-9]{2}:[0-9]{2}$/.test(a.timestamp)
                         ? a.timestamp : a.timestamp + "Z").toLocaleString("vi-VN", { timeZone: householdTimezone });
                     
-                    let catBadge = `<span class="text-[9px] bg-blue-100 text-blue-800 border border-blue-200 font-bold px-1.5 py-0.5 rounded">⚠️ Web Lạ Chưa Phép</span>`;
+                    let catBadge = `<span class="text-[9px] bg-blue-100 text-blue-800 border border-blue-200 font-bold px-1.5 py-0.5 rounded">${dashboardIcon("siren")} Web Lạ Chưa Phép</span>`;
                     if (a.category === "ADULT_WEBSITE") {
                         catBadge = '<span class="text-[10px] bg-rose-600 text-white font-bold px-1.5 py-0.5 rounded">18+</span>';
                     } else if (a.category === "SUSPECTED_ADULT_WEBSITE") {
@@ -962,16 +971,16 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
                     } else if (a.category === "AI_CONTENT_IMAGE") {
                         catBadge = `<span class="text-[9px] bg-purple-600 text-white font-bold px-1.5 py-0.5 rounded shadow-xs">Cảnh báo hình ảnh</span>`;
                     } else if (a.category === "ANTI_TAMPER_ATTEMPT") {
-                        catBadge = `<span class="text-[9px] bg-amber-500 text-white font-bold px-1.5 py-0.5 rounded shadow-xs">🔒 Chống Tắt Ngầm</span>`;
+                        catBadge = `<span class="text-[9px] bg-amber-500 text-white font-bold px-1.5 py-0.5 rounded shadow-xs">${dashboardIcon("lock")} Chống Tắt Ngầm</span>`;
                     } else if (a.category === "BLOCKED_APP") {
-                        catBadge = `<span class="text-[9px] bg-rose-100 text-rose-800 border border-rose-300 font-bold px-1.5 py-0.5 rounded">🛑 Ứng Dụng Cấm</span>`;
+                        catBadge = `<span class="text-[9px] bg-rose-100 text-rose-800 border border-rose-300 font-bold px-1.5 py-0.5 rounded">${dashboardIcon("circle-x")} Ứng Dụng Cấm</span>`;
                     }
 
                     const canBlockDomain = !["ADULT_WEBSITE", "SUSPECTED_PLATFORM_CONTENT", "APP_LIMIT_REACHED"].includes(a.category);
                     return `
                         <div class="p-3.5 bg-rose-50/70 border border-rose-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                             <div class="flex items-center gap-2.5">
-                                <span class="text-xl">🛑</span>
+                                <span class="text-xl">${dashboardIcon("siren")}</span>
                                 <div>
                                     <div class="flex items-center gap-2">
                                         <span class="font-bold text-rose-900 text-xs">${escapeHtml(a.target_value)}</span>
@@ -983,14 +992,14 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
                             </div>
                             <div class="flex items-center gap-1.5 self-end sm:self-auto">
                                 ${canBlockDomain && a.category !== "SUSPECTED_ADULT_WEBSITE" ? `<button data-argument="${escapeHtml(a.target_value)}" onclick="quickAllowAlert(this.dataset.argument, ${a.is_web})" class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold shadow-xs transition">
-                                    ✅ Cho phép
+                                    ${dashboardIcon("check")} Cho phép
                                 </button>` : ""}
                                 ${canBlockDomain ? `<button data-argument="${escapeHtml(a.target_value)}" onclick="quickBlockAlert(this.dataset.argument, ${a.is_web})" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-900 text-white rounded-lg text-xs font-semibold shadow-xs transition">
-                                    ${a.category === "SUSPECTED_ADULT_WEBSITE" ? "Chặn tên miền" : "⛔ Chặn"}
+                                    ${a.category === "SUSPECTED_ADULT_WEBSITE" ? "Chặn tên miền" : `${dashboardIcon("circle-x")} Chặn`}
                                 </button>
                                 ` : ""}
-                                <button onclick="deleteAlert(${a.id})" class="p-1 text-slate-400 hover:text-rose-600 transition" title="Xóa cảnh báo">
-                                    &times;
+                                <button onclick="deleteAlert(${a.id})" class="p-1 text-slate-400 hover:text-rose-600 transition" aria-label="Xóa cảnh báo" title="Xóa cảnh báo">
+                                    ${dashboardIcon("x")}
                                 </button>
                             </div>
                         </div>
@@ -1101,7 +1110,7 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
                     const badgeBg = isAllow ? "bg-emerald-100 text-emerald-800 border-emerald-300"
                         : r.action === "ASK" ? "bg-amber-100 text-amber-800 border-amber-300" : "bg-rose-100 text-rose-800 border-rose-300";
                     const badgeText = isAllow ? "Cho mở" : r.action === "ASK" ? "Cần xin phép" : "Chặn";
-                    const icon = r.rule_type === "WEBSITE" ? "🌐" : "📱";
+                    const icon = r.rule_type === "WEBSITE" ? "globe" : "monitor";
 
                     const limitText = r.time_limit_minutes > 0 ? `${r.time_limit_minutes} phút` : "Không giới hạn";
                     let details = "";
@@ -1115,7 +1124,7 @@ const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws/agent/parent_dashboard";
                     card.className = "p-3.5 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between text-xs";
                     card.innerHTML = `
                         <div class="flex items-center gap-2 overflow-hidden">
-                            <span>${icon}</span>
+                            <span>${dashboardIcon(icon)}</span>
                             <div>
                                 <span class="font-bold text-slate-700 block truncate">${escapeHtml(r.target_value)}</span>
                                 ${details ? `<span class="text-[10px] text-slate-500">${escapeHtml(details)}</span>` : ""}
